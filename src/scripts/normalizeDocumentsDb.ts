@@ -1,6 +1,5 @@
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
 
 export const OFFICIAL_TAXONOMY_CATEGORIES = {
   COURS: "Fiches & cours",
@@ -327,13 +326,21 @@ export function normalizeDocumentsDatabase(db: any): number {
 }
 
 // Exécution directe en tant que script CLI de migration BDD (npx tsx src/scripts/normalizeDocumentsDb.ts)
-const isDirectExecution =
-  typeof process !== "undefined" &&
-  Array.isArray(process.argv) &&
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+function isCliDirectExecution(): boolean {
+  if (typeof process === "undefined" || !Array.isArray(process.argv) || !process.argv[1]) {
+    return false;
+  }
+  const entryPath = path.resolve(process.argv[1]);
+  if (path.parse(entryPath).name !== "normalizeDocumentsDb") {
+    return false;
+  }
+  if (typeof __filename === "string") {
+    return entryPath === path.resolve(__filename);
+  }
+  return true;
+}
 
-if (isDirectExecution) {
+if (isCliDirectExecution()) {
   const targetDbPath = process.env.DATA_PATH
     ? process.env.DATA_PATH.endsWith(".json")
       ? process.env.DATA_PATH
