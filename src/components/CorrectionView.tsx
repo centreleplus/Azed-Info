@@ -19,7 +19,9 @@ import { Language, translations } from "../lib/translations";
 import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
 import ChapterReorderBar from "./student/ChapterReorderBar";
+import DocumentReorderGrid from "./student/DocumentReorderGrid";
 import { useChapterOrder, applyChapterOrder } from "../hooks/useChapterOrder";
+import { useDocumentOrder } from "../hooks/useDocumentOrder";
 import { getYouTubeEmbedUrl } from "../lib/youtube";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
@@ -469,6 +471,19 @@ export default function CorrectionView({
   }, [exercises, selectedModule, matchesExerciseModule, orderedChapters, customOrder, getExerciseChapterLabel]);
 
   const {
+    orderedDocuments: orderedExercisesByModule,
+    isCustomOrder: isCustomDocOrder,
+    reorderDocuments: reorderExercises,
+    resetDocumentOrder: resetExercisesOrder,
+  } = useDocumentOrder({
+    userId,
+    sectionKey: chapterOrderSection,
+    trimester: selectedTrimestre || "all",
+    chapter: selectedModule === "all" ? "ALL" : selectedModule,
+    documents: filteredExercises,
+  });
+
+  const {
     paginatedData: paginatedExercises,
     currentPage: exerciseCurrentPage,
     totalPages: exerciseTotalPages,
@@ -478,7 +493,7 @@ export default function CorrectionView({
     itemsPerPage: exerciseItemsPerPage,
     goToPage: exerciseGoToPage,
     setItemsPerPage: setExerciseItemsPerPage,
-  } = usePagination({ data: filteredExercises, initialItemsPerPage: 50 });
+  } = usePagination({ data: orderedExercisesByModule, initialItemsPerPage: 50 });
 
   const handleExecutePy = async () => {
     setIsExecutingPy(true);
@@ -580,8 +595,15 @@ export default function CorrectionView({
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {paginatedExercises.map((exercise) => {
+          <DocumentReorderGrid<CourseItem>
+            items={paginatedExercises}
+            onReorder={(from, to) =>
+              reorderExercises(from, to, (exerciseCurrentPage - 1) * exerciseItemsPerPage)
+            }
+            isCustomOrder={isCustomDocOrder}
+            onResetOrder={resetExercisesOrder}
+            gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
+            renderItem={(exercise) => {
             const isLocked = false;
             return (
               <div
@@ -746,8 +768,8 @@ export default function CorrectionView({
                 </div>
               </div>
             );
-          })}
-        </div>
+          }}
+        />
 
         <PaginationControls
           currentPage={exerciseCurrentPage}

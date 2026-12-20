@@ -21,7 +21,9 @@ import { ExerciseItem } from "./ExerciceDetailModal";
 import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
 import ChapterReorderBar from "./student/ChapterReorderBar";
+import DocumentReorderGrid from "./student/DocumentReorderGrid";
 import { useChapterOrder, applyChapterOrder } from "../hooks/useChapterOrder";
+import { useDocumentOrder } from "../hooks/useDocumentOrder";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, initializeGlobalDocuments, getGlobalDocuments, getGlobalCustomChapters } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, normalize, normalizePeriodKey, formatPeriodDisplayLabel } from "../utils/documentFilter";
 import { UserContext, getActiveUserSynced } from "./AuthContext";
@@ -574,6 +576,19 @@ export default function DevoirsView({
   }, [filteredDevoirs, activeChapter, matchesDevoirChapter, orderedChapters, customOrder, getItemChapterLabel]);
 
   const {
+    orderedDocuments: orderedDevoirsByChapter,
+    isCustomOrder: isCustomDocOrder,
+    reorderDocuments: reorderDevoirs,
+    resetDocumentOrder: resetDevoirsOrder,
+  } = useDocumentOrder({
+    userId,
+    sectionKey: chapterOrderSection,
+    trimester: selectedTrimestre || "all",
+    chapter: activeChapter,
+    documents: devoirsFilteredByChapter,
+  });
+
+  const {
     paginatedData: paginatedDevoirs,
     currentPage: devoirCurrentPage,
     totalPages: devoirTotalPages,
@@ -583,7 +598,7 @@ export default function DevoirsView({
     itemsPerPage: devoirItemsPerPage,
     goToPage: devoirGoToPage,
     setItemsPerPage: setDevoirItemsPerPage,
-  } = usePagination({ data: devoirsFilteredByChapter, initialItemsPerPage: 50 });
+  } = usePagination({ data: orderedDevoirsByChapter, initialItemsPerPage: 50 });
 
   const handleTabChange = (chapter: string) => {
     setActiveChapter(chapter);
@@ -681,10 +696,16 @@ export default function DevoirsView({
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {paginatedDevoirs.map((item) => (
+          <DocumentReorderGrid<DevoirItem>
+            items={paginatedDevoirs}
+            onReorder={(from, to) =>
+              reorderDevoirs(from, to, (devoirCurrentPage - 1) * devoirItemsPerPage)
+            }
+            isCustomOrder={isCustomDocOrder}
+            onResetOrder={resetDevoirsOrder}
+            gridClassName="grid grid-cols-1 md:grid-cols-2 gap-4"
+            renderItem={(item) => (
               <ResourceCard
-                key={item.id}
                 item={item}
                 onOpenDetails={(i) => setShowDocModal(i as DevoirItem)}
                 onOpenResource={(i) => handleOpenResourceDirect(i as DevoirItem)}
@@ -692,8 +713,8 @@ export default function DevoirsView({
                 userRole={userRole}
                 onGoToShop={onGoToShop}
               />
-            ))}
-          </div>
+            )}
+          />
 
           <PaginationControls
             currentPage={devoirCurrentPage}

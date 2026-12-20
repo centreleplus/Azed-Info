@@ -4,7 +4,9 @@ import { Language, translations } from "../lib/translations";
 import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
 import ChapterReorderBar from "./student/ChapterReorderBar";
+import DocumentReorderGrid from "./student/DocumentReorderGrid";
 import { useChapterOrder, applyChapterOrder } from "../hooks/useChapterOrder";
+import { useDocumentOrder } from "../hooks/useDocumentOrder";
 import { useSettings } from "./SettingsContext";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments, getGlobalCustomChapters } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeString, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
@@ -482,6 +484,19 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
   }, [filteredCourses, activeChapter, matchesCourseChapter, orderedChapters, customOrder, getCourseChapterLabel]);
 
   const {
+    orderedDocuments: orderedCoursesByChapter,
+    isCustomOrder: isCustomDocOrder,
+    reorderDocuments: reorderCourses,
+    resetDocumentOrder: resetCoursesOrder,
+  } = useDocumentOrder({
+    userId,
+    sectionKey: "cours",
+    trimester: selectedTrimestre || "all",
+    chapter: activeChapter,
+    documents: coursesFilteredByChapter,
+  });
+
+  const {
     paginatedData: paginatedCourses,
     currentPage: courseCurrentPage,
     totalPages: courseTotalPages,
@@ -491,7 +506,7 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
     itemsPerPage: courseItemsPerPage,
     goToPage: courseGoToPage,
     setItemsPerPage: setCourseItemsPerPage,
-  } = usePagination({ data: coursesFilteredByChapter, initialItemsPerPage: 50 });
+  } = usePagination({ data: orderedCoursesByChapter, initialItemsPerPage: 50 });
 
   const handleTabChange = (chapter: string) => {
     setActiveChapter(chapter);
@@ -560,16 +575,22 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
           <p className="text-xs font-bold text-rose-600">{error}</p>
           <button onClick={() => fetchCourses(() => true)} className="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-xl">Réessayer</button>
         </div>
+      ) : orderedCoursesByChapter.length === 0 ? (
+        <div className="border border-dashed border-[#E5E7EB] rounded-2xl p-10 text-center bg-[#F9FAFB]">
+          <ShieldAlert size={40} className="text-gray-400 mx-auto mb-3" />
+          <h4 className="font-semibold text-[#0F1E36] text-sm mb-1">Aucun document disponible pour votre filière et ce trimestre</h4>
+          <p className="text-xs text-gray-500">Aucun document ou cours n'a été publié pour ce niveau, cette filière et ce trimestre.</p>
+        </div>
       ) : (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {coursesFilteredByChapter.length === 0 ? (
-          <div className="col-span-full border border-dashed border-[#E5E7EB] rounded-2xl p-10 text-center bg-[#F9FAFB]">
-            <ShieldAlert size={40} className="text-gray-400 mx-auto mb-3" />
-            <h4 className="font-semibold text-[#0F1E36] text-sm mb-1">Aucun document disponible pour votre filière et ce trimestre</h4>
-            <p className="text-xs text-gray-500">Aucun document ou cours n'a été publié pour ce niveau, cette filière et ce trimestre.</p>
-          </div>
-        ) : (
-          paginatedCourses.map((course) => {
+        <DocumentReorderGrid<CourseItem>
+          items={paginatedCourses}
+          onReorder={(from, to) =>
+            reorderCourses(from, to, (courseCurrentPage - 1) * courseItemsPerPage)
+          }
+          isCustomOrder={isCustomDocOrder}
+          onResetOrder={resetCoursesOrder}
+          gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"
+          renderItem={(course) => {
             const isLocked = false;
 
             // Determine course file type dynamically
@@ -785,9 +806,8 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
                 </div>
               </div>
             );
-          })
-        )}
-      </div>
+          }}
+        />
       )}
 
       <PaginationControls
