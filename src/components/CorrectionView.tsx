@@ -18,7 +18,8 @@ import {
 import { Language, translations } from "../lib/translations";
 import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
-import ChaptersTabsBar from "./ChaptersTabsBar";
+import ChapterReorderBar from "./student/ChapterReorderBar";
+import { useChapterOrder, applyChapterOrder } from "../hooks/useChapterOrder";
 import { getYouTubeEmbedUrl } from "../lib/youtube";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
@@ -427,13 +428,45 @@ export default function CorrectionView({
     return list;
   }, [exercises]);
 
+  const defaultCorrectionChapters = useMemo(() => ["ALL", ...uniqueModules], [uniqueModules]);
+  const chapterOrderSection = selectedTrimestre === "revision" ? "revision-corrections" : "corrections";
+
+  const {
+    customOrder,
+    orderedChapters,
+    isCustomOrder,
+    reorderChapters,
+    resetOrder,
+  } = useChapterOrder({
+    userId,
+    sectionKey: chapterOrderSection,
+    trimester: selectedTrimestre || "all",
+    defaultChapters: defaultCorrectionChapters,
+  });
+
+  const getExerciseChapterLabel = useCallback((ex: any): string => {
+    const raw = String(ex?.module || "Général").trim().replace(/\s+/g, " ");
+    const norm = normalize(raw);
+    if (norm === "rappel" || norm === "rappels" || norm.includes("rappel")) {
+      return "Rappels";
+    }
+    return raw;
+  }, []);
+
   // Filter exercises by selected module
   const filteredExercises = useMemo(() => {
-    const base = selectedModule === "all" || selectedModule === "ALL"
-      ? [...exercises]
-      : exercises.filter((ex) => matchesExerciseModule(ex, selectedModule));
-    return base.sort(compareFifoAscending);
-  }, [exercises, selectedModule, matchesExerciseModule]);
+    if (selectedModule === "all" || selectedModule === "ALL") {
+      return applyChapterOrder(
+        orderedChapters,
+        [...exercises].sort(compareFifoAscending),
+        customOrder,
+        getExerciseChapterLabel
+      ).orderedDocuments;
+    }
+    return exercises
+      .filter((ex) => matchesExerciseModule(ex, selectedModule))
+      .sort(compareFifoAscending);
+  }, [exercises, selectedModule, matchesExerciseModule, orderedChapters, customOrder, getExerciseChapterLabel]);
 
   const {
     paginatedData: paginatedExercises,
@@ -507,14 +540,17 @@ export default function CorrectionView({
         </div>
       </div>
 
-      {/* Chapter/Série Filtering Tabs with Red Scroll Indicator */}
-      <ChaptersTabsBar
-        availableChapters={["ALL", ...uniqueModules]}
+      {/* Reorderable Chapter/Série Filtering Tabs */}
+      <ChapterReorderBar
+        availableChapters={orderedChapters}
         activeChapter={selectedModule === "all" ? "ALL" : selectedModule}
         handleTabChange={(mod) => {
           setSelectedModule(mod === "ALL" ? "all" : mod);
           exerciseGoToPage(1);
         }}
+        onReorder={reorderChapters}
+        isCustomOrder={isCustomOrder}
+        onResetOrder={resetOrder}
         getChapterCount={(chapter) =>
           chapter === "ALL" || chapter === "all"
             ? exercises.length

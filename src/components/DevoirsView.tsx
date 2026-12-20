@@ -20,7 +20,8 @@ import DocumentViewerModal from "./DocumentViewerModal";
 import { ExerciseItem } from "./ExerciceDetailModal";
 import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
-import ChaptersTabsBar from "./ChaptersTabsBar";
+import ChapterReorderBar from "./student/ChapterReorderBar";
+import { useChapterOrder, applyChapterOrder } from "../hooks/useChapterOrder";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, initializeGlobalDocuments, getGlobalDocuments, getGlobalCustomChapters } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, normalize, normalizePeriodKey, formatPeriodDisplayLabel } from "../utils/documentFilter";
 import { UserContext, getActiveUserSynced } from "./AuthContext";
@@ -544,12 +545,33 @@ export default function DevoirsView({
     );
   }, [filteredDevoirs, getItemChapterLabel, matchesDevoirChapter]);
 
+  const chapterOrderSection = selectedTrimestre === "revision" ? "revision-devoirs" : "devoirs";
+  const {
+    customOrder,
+    orderedChapters,
+    isCustomOrder,
+    reorderChapters,
+    resetOrder,
+  } = useChapterOrder({
+    userId,
+    sectionKey: chapterOrderSection,
+    trimester: selectedTrimestre || "all",
+    defaultChapters: availableChapters,
+  });
+
   const devoirsFilteredByChapter = useMemo(() => {
-    const base = activeChapter === "ALL"
-      ? [...filteredDevoirs]
-      : filteredDevoirs.filter((item) => matchesDevoirChapter(item, activeChapter));
-    return base.sort(compareFifoAscending);
-  }, [filteredDevoirs, activeChapter, matchesDevoirChapter]);
+    if (activeChapter === "ALL") {
+      return applyChapterOrder(
+        orderedChapters,
+        [...filteredDevoirs].sort(compareFifoAscending),
+        customOrder,
+        getItemChapterLabel
+      ).orderedDocuments;
+    }
+    return filteredDevoirs
+      .filter((item) => matchesDevoirChapter(item, activeChapter))
+      .sort(compareFifoAscending);
+  }, [filteredDevoirs, activeChapter, matchesDevoirChapter, orderedChapters, customOrder, getItemChapterLabel]);
 
   const {
     paginatedData: paginatedDevoirs,
@@ -628,11 +650,14 @@ export default function DevoirsView({
         </div>
       </div>
 
-      {/* Chapter Filtering Tabs (Tous les chapitres, Fichiers, Rappels & chapitres dynamiques) */}
-      <ChaptersTabsBar
-        availableChapters={availableChapters}
+      {/* Reorderable Chapter Filtering Tabs */}
+      <ChapterReorderBar
+        availableChapters={orderedChapters}
         activeChapter={activeChapter}
         handleTabChange={handleTabChange}
+        onReorder={reorderChapters}
+        isCustomOrder={isCustomOrder}
+        onResetOrder={resetOrder}
         getChapterCount={(chapter) =>
           chapter === "ALL"
             ? filteredDevoirs.length

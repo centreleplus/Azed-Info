@@ -3,7 +3,8 @@ import { Play, Video, Lock, Sparkles, Download, ArrowRight, ShieldAlert, FileTex
 import { Language, translations } from "../lib/translations";
 import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
-import ChaptersTabsBar from "./ChaptersTabsBar";
+import ChapterReorderBar from "./student/ChapterReorderBar";
+import { useChapterOrder, applyChapterOrder } from "../hooks/useChapterOrder";
 import { useSettings } from "./SettingsContext";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments, getGlobalCustomChapters } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeString, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
@@ -439,12 +440,46 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
     );
   }, [filteredCourses, matchesCourseChapter]);
 
+  const {
+    customOrder,
+    orderedChapters,
+    isCustomOrder,
+    reorderChapters,
+    resetOrder,
+  } = useChapterOrder({
+    userId,
+    sectionKey: "cours",
+    trimester: selectedTrimestre || "all",
+    defaultChapters: availableChapters,
+  });
+
+  const getCourseChapterLabel = useCallback((c: CourseItem): string => {
+    const rawCh = (c.module || (c as any).chapterTitle || (c as any).chapter || "").trim();
+    const normMod = normalize(rawCh);
+    const normTitle = normalize(c.title || "");
+    if (
+      normMod.includes("rappel") ||
+      normTitle.includes("rappel") ||
+      normalize(c.contentType || "") === "revision"
+    ) {
+      return "Rappels";
+    }
+    return rawCh;
+  }, []);
+
   const coursesFilteredByChapter = useMemo(() => {
-    const base = activeChapter === "ALL"
-      ? [...filteredCourses]
-      : filteredCourses.filter((c) => matchesCourseChapter(c, activeChapter));
-    return base.sort(compareFifoAscending);
-  }, [filteredCourses, activeChapter, matchesCourseChapter]);
+    if (activeChapter === "ALL") {
+      return applyChapterOrder(
+        orderedChapters,
+        [...filteredCourses].sort(compareFifoAscending),
+        customOrder,
+        getCourseChapterLabel
+      ).orderedDocuments;
+    }
+    return filteredCourses
+      .filter((c) => matchesCourseChapter(c, activeChapter))
+      .sort(compareFifoAscending);
+  }, [filteredCourses, activeChapter, matchesCourseChapter, orderedChapters, customOrder, getCourseChapterLabel]);
 
   const {
     paginatedData: paginatedCourses,
@@ -500,11 +535,14 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
         </div>
       </div>
 
-      {/* Chapter Filtering Tabs with Red Scroll Indicator */}
-      <ChaptersTabsBar
-        availableChapters={availableChapters}
+      {/* Reorderable Chapter Filtering Tabs with Left/Right Scroll Arrows */}
+      <ChapterReorderBar
+        availableChapters={orderedChapters}
         activeChapter={activeChapter}
         handleTabChange={handleTabChange}
+        onReorder={reorderChapters}
+        isCustomOrder={isCustomOrder}
+        onResetOrder={resetOrder}
         getChapterCount={(chapter) =>
           chapter === "ALL"
             ? filteredCourses.length
