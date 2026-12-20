@@ -18,10 +18,7 @@ import {
 import { Language, translations } from "../lib/translations";
 import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
-import ChapterReorderBar from "./student/ChapterReorderBar";
-import DocumentReorderGrid from "./student/DocumentReorderGrid";
-import { useChapterOrder, applyChapterOrder } from "../hooks/useChapterOrder";
-import { useDocumentOrder } from "../hooks/useDocumentOrder";
+import ChapterTabsBar from "./student/ChapterTabsBar";
 import { getYouTubeEmbedUrl } from "../lib/youtube";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
@@ -431,57 +428,16 @@ export default function CorrectionView({
   }, [exercises]);
 
   const defaultCorrectionChapters = useMemo(() => ["ALL", ...uniqueModules], [uniqueModules]);
-  const chapterOrderSection = selectedTrimestre === "revision" ? "revision-corrections" : "corrections";
-
-  const {
-    customOrder,
-    orderedChapters,
-    isCustomOrder,
-    reorderChapters,
-    resetOrder,
-  } = useChapterOrder({
-    userId,
-    sectionKey: chapterOrderSection,
-    trimester: selectedTrimestre || "all",
-    defaultChapters: defaultCorrectionChapters,
-  });
-
-  const getExerciseChapterLabel = useCallback((ex: any): string => {
-    const raw = String(ex?.module || "Général").trim().replace(/\s+/g, " ");
-    const norm = normalize(raw);
-    if (norm === "rappel" || norm === "rappels" || norm.includes("rappel")) {
-      return "Rappels";
-    }
-    return raw;
-  }, []);
 
   // Filter exercises by selected module
   const filteredExercises = useMemo(() => {
     if (selectedModule === "all" || selectedModule === "ALL") {
-      return applyChapterOrder(
-        orderedChapters,
-        [...exercises].sort(compareFifoAscending),
-        customOrder,
-        getExerciseChapterLabel
-      ).orderedDocuments;
+      return [...exercises].sort(compareFifoAscending);
     }
     return exercises
       .filter((ex) => matchesExerciseModule(ex, selectedModule))
       .sort(compareFifoAscending);
-  }, [exercises, selectedModule, matchesExerciseModule, orderedChapters, customOrder, getExerciseChapterLabel]);
-
-  const {
-    orderedDocuments: orderedExercisesByModule,
-    isCustomOrder: isCustomDocOrder,
-    reorderDocuments: reorderExercises,
-    resetDocumentOrder: resetExercisesOrder,
-  } = useDocumentOrder({
-    userId,
-    sectionKey: chapterOrderSection,
-    trimester: selectedTrimestre || "all",
-    chapter: selectedModule === "all" ? "ALL" : selectedModule,
-    documents: filteredExercises,
-  });
+  }, [exercises, selectedModule, matchesExerciseModule]);
 
   const {
     paginatedData: paginatedExercises,
@@ -493,7 +449,7 @@ export default function CorrectionView({
     itemsPerPage: exerciseItemsPerPage,
     goToPage: exerciseGoToPage,
     setItemsPerPage: setExerciseItemsPerPage,
-  } = usePagination({ data: orderedExercisesByModule, initialItemsPerPage: 50 });
+  } = usePagination({ data: filteredExercises, initialItemsPerPage: 50 });
 
   const handleExecutePy = async () => {
     setIsExecutingPy(true);
@@ -555,17 +511,14 @@ export default function CorrectionView({
         </div>
       </div>
 
-      {/* Reorderable Chapter/Série Filtering Tabs */}
-      <ChapterReorderBar
-        availableChapters={orderedChapters}
+      {/* Chapter/Série Filtering Tabs */}
+      <ChapterTabsBar
+        availableChapters={defaultCorrectionChapters}
         activeChapter={selectedModule === "all" ? "ALL" : selectedModule}
         handleTabChange={(mod) => {
           setSelectedModule(mod === "ALL" ? "all" : mod);
           exerciseGoToPage(1);
         }}
-        onReorder={reorderChapters}
-        isCustomOrder={isCustomOrder}
-        onResetOrder={resetOrder}
         getChapterCount={(chapter) =>
           chapter === "ALL" || chapter === "all"
             ? exercises.length
@@ -595,15 +548,8 @@ export default function CorrectionView({
         </div>
       ) : (
         <>
-          <DocumentReorderGrid<CourseItem>
-            items={paginatedExercises}
-            onReorder={(from, to) =>
-              reorderExercises(from, to, (exerciseCurrentPage - 1) * exerciseItemsPerPage)
-            }
-            isCustomOrder={isCustomDocOrder}
-            onResetOrder={resetExercisesOrder}
-            gridClassName="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
-            renderItem={(exercise) => {
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {paginatedExercises.map((exercise) => {
             const isLocked = false;
             return (
               <div
@@ -768,8 +714,8 @@ export default function CorrectionView({
                 </div>
               </div>
             );
-          }}
-        />
+          })}
+          </div>
 
         <PaginationControls
           currentPage={exerciseCurrentPage}
