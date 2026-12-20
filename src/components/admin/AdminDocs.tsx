@@ -1,37 +1,75 @@
-import React, { useState, useEffect, useMemo } from "react";
-import { BookOpen, Plus, Upload, Edit, Trash2, Search, Filter, AlertTriangle, X } from "lucide-react";
+import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import {
+  BookOpen,
+  Plus,
+  Trash2,
+  Search,
+  AlertTriangle,
+  X,
+  GripVertical,
+  Eye,
+  Edit3,
+  ExternalLink,
+  Calendar,
+  Download,
+  MapPin,
+  RotateCcw,
+  CheckCircle2,
+  FolderOpen,
+  GraduationCap,
+  ShieldCheck,
+  Loader2
+} from "lucide-react";
 import { CourseItem } from "../../types";
-import { DocumentManagementCard } from "../DocumentManagementCard";
-import { EditDocumentModal } from "../EditDocumentModal";
+import { getCategoryStyle, getCategoryDisplayName } from "../DocumentManagementCard";
+import { StudentBadgeView } from "../StudentBadgeView";
 import { DynamicPagination } from "../DynamicPagination";
+import { MultiSelectCheckboxFilter, MultiSelectOption } from "./MultiSelectCheckboxFilter";
 import { normalizePackName } from "../../constants/packages";
-import { normalizeBadge } from "../../constants/badges";
+import { compareFifoAscending } from "../../utils/documentFilter";
 import {
   getFileAccessUrl,
+  handleViewDocument,
   normalizeUploadedDocumentMetadata,
   clearStudentSessionCache,
-  getStoredDocuments,
   saveDocument,
   deleteStoredDocument,
   getDeletedDocumentIds,
   initializeGlobalDocuments,
   mergeAndPersistDocuments,
-  getGlobalDocuments,
   saveGlobalDocument,
   deleteGlobalDocument
 } from "../../utils/documentAccess";
 
-const GRADES_OPTIONS = ["1ère", "2ème", "3ème", "4ème"];
-const SECTIONS_OPTIONS = [
-  "Sciences de l'Informatique",
-  "Mathématiques",
-  "Sciences Expérimentales",
-  "Sciences Techniques",
-  "Économie & Gestion",
-  "Lettres",
-  "Sport",
-  "Tronc Commun"
+const STANDARD_FORMAT_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "pdf", label: "Document PDF (.pdf)" },
+  { value: "mp4", label: "Vidéo / Replay (.mp4)" },
+  { value: "png", label: "Image PNG (.png)" },
+  { value: "jpg", label: "Image JPG (.jpg, .jpeg)" },
+  { value: "webp", label: "Image WEBP (.webp)" },
+  { value: "py", label: "Script Python (.py)" },
+  { value: "txt", label: "Texte / Exercice (.txt)" }
 ];
+
+const GRADE_FILTER_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "1ère", label: "1ère année" },
+  { value: "2ème", label: "2ème année" },
+  { value: "3ème", label: "3ème année" },
+  { value: "4ème", label: "4ème année (Bac)" },
+  { value: "Tous les niveaux", label: "Tous les niveaux" }
+];
+
+const TIER_FILTER_OPTIONS: Array<{ value: string; label: string; accentClassName: string }> = [
+  { value: "FREEMIUM", label: "FREEMIUM", accentClassName: "bg-slate-400" },
+  { value: "ESSENTIEL", label: "ESSENTIEL", accentClassName: "bg-blue-500" },
+  { value: "LIVE+", label: "LIVE+", accentClassName: "bg-amber-500" },
+  { value: "REVISION+", label: "REVISION+", accentClassName: "bg-purple-500" },
+  { value: "INTEGRAL", label: "INTEGRAL", accentClassName: "bg-emerald-500" }
+];
+
+const DRAG_ACTIVATION_THRESHOLD_PX = 7;
+const ITEMS_PER_PAGE = 12;
 
 export interface AdminDocsProps {
   courses: CourseItem[];
@@ -42,6 +80,274 @@ export interface AdminDocsProps {
   onEditCourse?: (course: CourseItem) => void;
 }
 
+interface BuiltPublicationDoc {
+  raw: CourseItem;
+  id: string;
+  title: string;
+  chapterTitle: string;
+  fileName: string;
+  attachmentName: string;
+  fileUrl: string;
+  videoUrl: string;
+  fileData: string;
+  blobUrl: string;
+  fileFormat: string;
+  category: string;
+  trimester: string;
+  accessType: string;
+  allowedBadges: string[];
+  allowedTiers: string[];
+  accessTiers: string[];
+  tiers: string[];
+  targetTiers: string[];
+  target: {
+    gradeLevels: string[];
+    streams: string[];
+    userCategories: string[];
+  };
+  metadata: {
+    uploadedAt: string;
+    studentSectionPath: string;
+    downloadsCount: number;
+  };
+  formattedDate: string;
+}
+
+interface ActiveDragState {
+  id: string;
+  startIndex: number;
+  currentIndex: number;
+  pointerX: number;
+  pointerY: number;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+}
+
+function normalizeDocFormat(doc: CourseItem): string {
+  const raw = String(doc.fileFormat || doc.fileType || "pdf")
+    .toLowerCase()
+    .trim()
+    .replace(/^\./, "");
+  if (raw === "jpeg") return "jpg";
+  return raw || "pdf";
+}
+
+function extractDocGrades(doc: CourseItem): string[] {
+  if (doc.target?.gradeLevels && doc.target.gradeLevels.length > 0) {
+    return doc.target.gradeLevels.map((g) => String(g).trim()).filter(Boolean);
+  }
+  if (doc.grade) {
+    const raw = String(doc.grade).trim();
+    if (raw.toLowerCase().includes("tous")) return ["Tous les niveaux"];
+    return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  return ["Tous les niveaux"];
+}
+
+function extractDocTiers(doc: CourseItem): string[] {
+  const rawList: string[] =
+    Array.isArray(doc.allowedBadges) && doc.allowedBadges.length > 0
+      ? doc.allowedBadges
+      : Array.isArray(doc.allowedTiers) && doc.allowedTiers.length > 0
+      ? doc.allowedTiers
+      : Array.isArray(doc.accessTiers) && doc.accessTiers.length > 0
+      ? doc.accessTiers
+      : Array.isArray((doc as any).tiers) && (doc as any).tiers.length > 0
+      ? (doc as any).tiers
+      : Array.isArray(doc.targetTiers) && doc.targetTiers.length > 0
+      ? doc.targetTiers
+      : Array.isArray(doc.target?.userCategories) && doc.target.userCategories.length > 0
+      ? doc.target.userCategories
+      : [];
+
+  if (rawList.length > 0) {
+    return rawList.map((t) => normalizePackName(String(t)));
+  }
+  return doc.isPremium ? ["ESSENTIEL"] : ["FREEMIUM"];
+}
+
+function matchesSingleGradeFilter(docGrades: string[], filterGrade: string): boolean {
+  const target = filterGrade.toLowerCase().trim();
+  if (target.includes("tous")) {
+    return docGrades.some((g) => g.toLowerCase().includes("tous"));
+  }
+  return docGrades.some((g) => {
+    const norm = g.toLowerCase();
+    if (norm.includes("tous")) return true;
+    if (norm === target) return true;
+    if (target.includes("1") && norm.includes("1")) return true;
+    if (target.includes("2") && norm.includes("2")) return true;
+    if (target.includes("3") && norm.includes("3")) return true;
+    if (target.includes("4") && (norm.includes("4") || norm.includes("bac"))) return true;
+    return false;
+  });
+}
+
+function buildPublicationDoc(c: CourseItem): BuiltPublicationDoc {
+  const gradeList =
+    c.target?.gradeLevels && c.target.gradeLevels.length > 0
+      ? c.target.gradeLevels
+      : c.grade
+      ? c.grade === "Tous" || c.grade === "Tous les niveaux"
+        ? ["Tous les niveaux"]
+        : c.grade.split(",").map((s: string) => s.trim())
+      : ["Tous les niveaux"];
+
+  const streamList =
+    c.target?.streams && c.target.streams.length > 0
+      ? c.target.streams
+      : c.section
+      ? c.section === "Tous" || c.section === "Toutes les filières" || c.section === "Toutes les sections"
+        ? ["Toutes les filières"]
+        : c.section.split(",").map((s: string) => s.trim())
+      : ["Toutes les filières"];
+
+  const catRaw = (c.category || c.contentType || "course").toLowerCase();
+  let catFormatted = "Fiches & cours";
+  if (catRaw === "exercise_corrected" || catRaw.includes("correction")) {
+    catFormatted = "Zone Correction";
+  } else if (
+    catRaw === "exercise" ||
+    catRaw.includes("devoir") ||
+    catRaw.includes("exercice") ||
+    catRaw === "devoirs_exercices_fiches_cours"
+  ) {
+    catFormatted = "Devoirs & Exercices";
+  } else if (catRaw === "revision" || catRaw.includes("examen") || catRaw.includes("live")) {
+    catFormatted = "Révision (Live Énoncé / Replay)";
+  } else if (catRaw === "quiz") {
+    catFormatted = "Quiz Interactifs";
+  } else if (catRaw === "course" || catRaw.includes("cours") || catRaw.includes("fiche")) {
+    catFormatted = "Fiches & cours";
+  }
+
+  const fmtRaw = (c.fileFormat || c.fileType || "pdf").toUpperCase().replace(/^\./, "");
+  const trimRaw = c.trimester || c.trimestre || "1er Trimestre";
+  let trimFormatted = trimRaw;
+  if (trimRaw === "1ere trimestre" || trimRaw === "1") trimFormatted = "1er Trimestre";
+  else if (trimRaw === "2eme trimestre" || trimRaw === "2") trimFormatted = "2ème Trimestre";
+  else if (trimRaw === "3eme trimestre" || trimRaw === "3") trimFormatted = "3ème Trimestre";
+  else if (trimRaw === "revision") trimFormatted = "Période Révision";
+
+  const isPrem = typeof c.isPremium === "boolean" ? c.isPremium : true;
+  const accessFormatted = c.accessType || (isPrem ? "Premium" : "Gratuit");
+  const resolvedUrl = getFileAccessUrl(c);
+
+  const fileNameStr =
+    c.fileName ||
+    c.attachmentName ||
+    (resolvedUrl && !resolvedUrl.startsWith("data:") && !resolvedUrl.startsWith("blob:")
+      ? resolvedUrl.split("/").pop()
+      : "") ||
+    `${c.title}.${fmtRaw.toLowerCase()}`;
+
+  const sectionPath =
+    c.metadata?.studentSectionPath ||
+    (catFormatted.includes("cours") || catFormatted.includes("fiche")
+      ? "Espace Élève ➔ Apprentissage & Révisions ➔ Fiches & cours"
+      : catFormatted.includes("Correction")
+      ? "Espace Élève ➔ Zone Correction"
+      : catFormatted.includes("Devoirs")
+      ? "Espace Élève ➔ Apprentissage & Révisions ➔ Devoirs & Exercices"
+      : catFormatted.includes("Quiz")
+      ? "Espace Élève ➔ Quiz Interactifs"
+      : "Espace Élève ➔ Apprentissage & Révisions");
+
+  const docTiers: string[] =
+    Array.isArray(c.allowedBadges) && c.allowedBadges.length > 0
+      ? c.allowedBadges
+      : Array.isArray(c.allowedTiers) && c.allowedTiers.length > 0
+      ? c.allowedTiers
+      : Array.isArray(c.accessTiers) && c.accessTiers.length > 0
+      ? c.accessTiers
+      : Array.isArray((c as any).tiers) && (c as any).tiers.length > 0
+      ? (c as any).tiers
+      : Array.isArray(c.targetTiers) && c.targetTiers.length > 0
+      ? c.targetTiers
+      : Array.isArray(c.target?.userCategories) && c.target.userCategories.length > 0
+      ? c.target.userCategories
+      : ["FREEMIUM"];
+
+  const uploadedAtIso = c.metadata?.uploadedAt || c.createdAt || new Date().toISOString();
+  const parsedDate = new Date(uploadedAtIso);
+  const formattedDate = Number.isNaN(parsedDate.getTime())
+    ? "—"
+    : parsedDate.toLocaleString("fr-FR", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+
+  return {
+    raw: c,
+    id: String(c.id),
+    title: c.title || c.chapterTitle || "Document sans titre",
+    chapterTitle: c.module || c.chapterTitle || "Général",
+    fileName: fileNameStr,
+    attachmentName: fileNameStr,
+    fileUrl: resolvedUrl,
+    videoUrl: resolvedUrl,
+    fileData: "",
+    blobUrl: "",
+    fileFormat: fmtRaw,
+    category: catFormatted,
+    trimester: trimFormatted,
+    accessType: accessFormatted,
+    allowedBadges: docTiers,
+    allowedTiers: docTiers,
+    accessTiers: docTiers,
+    tiers: docTiers,
+    targetTiers: docTiers,
+    target: {
+      gradeLevels: gradeList,
+      streams: streamList,
+      userCategories: docTiers
+    },
+    metadata: {
+      uploadedAt: uploadedAtIso,
+      studentSectionPath: sectionPath,
+      downloadsCount: c.metadata?.downloadsCount ?? (c as any).downloadsCount ?? 0
+    },
+    formattedDate
+  };
+}
+
+function getCurrentAdminHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "x-user-role": "admin"
+  };
+  try {
+    const rawUser =
+      localStorage.getItem("zed_current_user") ||
+      localStorage.getItem("currentUser") ||
+      localStorage.getItem("user");
+    if (rawUser) {
+      const parsed = JSON.parse(rawUser);
+      const uid = parsed?.id || parsed?._id || parsed?.email;
+      if (uid) headers["x-user-id"] = String(uid);
+      if (parsed?.role) headers["x-user-role"] = String(parsed.role).toLowerCase();
+    }
+  } catch {
+    // Keep default admin header fallback
+  }
+  return headers;
+}
+
+function reorderArray<T>(list: T[], fromIdx: number, toIdx: number): T[] {
+  if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= list.length || toIdx >= list.length) {
+    return list;
+  }
+  const next = [...list];
+  const [moved] = next.splice(fromIdx, 1);
+  next.splice(toIdx, 0, moved);
+  return next;
+}
+
 export const AdminDocs: React.FC<AdminDocsProps> = ({
   courses = [],
   setCourses,
@@ -50,21 +356,72 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
   onNavigateToUpload,
   onEditCourse
 }) => {
+  const prefersReducedMotion = useReducedMotion();
+
+  // Multi-select filter states (empty array = all included)
   const [courseSearchText, setCourseSearchText] = useState("");
-  const [courseFileTypeFilter, setCourseFileTypeFilter] = useState("Tous");
-  const [courseGradeFilter, setCourseGradeFilter] = useState("Tous");
-  const [coursePremiumFilter, setCoursePremiumFilter] = useState("ALL");
+  const [selectedFormats, setSelectedFormats] = useState<string[]>([]);
+  const [selectedGrades, setSelectedGrades] = useState<string[]>([]);
+  const [selectedTiers, setSelectedTiers] = useState<string[]>([]);
+
   const [courseHistoryPage, setCourseHistoryPage] = useState(1);
   const [docToDelete, setDocToDelete] = useState<any>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [isSavingOrder, setIsSavingOrder] = useState(false);
+  const [localToast, setLocalToast] = useState<{ msg: string; type: "success" | "error" } | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+
   const [storedAdminDocs, setStoredAdminDocs] = useState<CourseItem[]>(() => {
     return initializeGlobalDocuments(courses) as CourseItem[];
   });
+
+  // Drag-and-drop state & refs
+  const [activeDrag, setActiveDrag] = useState<ActiveDragState | null>(null);
+  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pendingDragRef = useRef<{
+    id: string;
+    index: number;
+    pointerId: number;
+    startX: number;
+    startY: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const activeDragRef = useRef<ActiveDragState | null>(null);
+  const reorderInFlightRef = useRef(false);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback(
+    (msg: string, type: "success" | "error") => {
+      if (onShowFeedback) {
+        onShowFeedback(msg, type);
+      }
+      setLocalToast({ msg, type });
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      toastTimerRef.current = window.setTimeout(() => {
+        setLocalToast(null);
+      }, 3600);
+    },
+    [onShowFeedback]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let isMounted = true;
 
     const fetchServerAuthoritativeDocs = async () => {
+      if (reorderInFlightRef.current) return;
       try {
         const res = await fetch("/api/admin/documents", { cache: "no-store" });
         if (!res.ok) return;
@@ -76,23 +433,30 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
           : Array.isArray(data)
           ? data
           : [];
-        if (!isMounted) return;
+        if (!isMounted || reorderInFlightRef.current) return;
         const deletedIds = getDeletedDocumentIds();
-        const mergedList = mergeAndPersistDocuments(serverList).filter(
-          (doc: any) => doc && doc.id && !deletedIds.has(String(doc.id))
-        ) as CourseItem[];
+        const mergedList = mergeAndPersistDocuments(serverList)
+          .filter((doc: any) => doc && doc.id && !deletedIds.has(String(doc.id)))
+          .sort(compareFifoAscending) as CourseItem[];
         setStoredAdminDocs(mergedList);
         if (setCourses) {
           setCourses(mergedList);
         }
-      } catch (e) {
+      } catch {
         // Fallback to current state if network is temporarily unreachable
       }
     };
 
     const syncFromStorageAndEvent = (e?: any) => {
+      if (reorderInFlightRef.current) return;
       const detail = e?.detail || e?.data;
       const evtType = String(detail?.type || "").toUpperCase();
+
+      if (evtType === "DOCUMENTS_REORDERED") {
+        fetchServerAuthoritativeDocs();
+        return;
+      }
+
       const deletedId = String(
         detail?.payload?.id || detail?.id || detail?.document?.id || detail?.course?.id || ""
       ).trim();
@@ -114,7 +478,8 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
         return;
       }
 
-      const incomingDoc = detail?.payload || detail?.document || detail?.course || detail?.doc || (detail?.id ? detail : null);
+      const incomingDoc =
+        detail?.payload || detail?.document || detail?.course || detail?.doc || (detail?.id ? detail : null);
 
       if (
         evtType === "SYNC_NEW_DOCUMENT" ||
@@ -128,34 +493,42 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
           const normalizedDoc = normalizeUploadedDocumentMetadata(incomingDoc) as CourseItem;
           saveDocument(normalizedDoc, true);
           saveGlobalDocument(normalizedDoc);
-          setStoredAdminDocs((prev) => [
-            normalizedDoc,
-            ...prev.filter((d) => String(d.id) !== String(normalizedDoc.id))
-          ]);
+          setStoredAdminDocs((prev) =>
+            [normalizedDoc, ...prev.filter((d) => String(d.id) !== String(normalizedDoc.id))].sort(
+              compareFifoAscending
+            )
+          );
           if (setCourses) {
-            setCourses((prev) => [
-              normalizedDoc,
-              ...prev.filter((c) => String(c.id) !== String(normalizedDoc.id))
-            ]);
+            setCourses((prev) =>
+              [normalizedDoc, ...prev.filter((c) => String(c.id) !== String(normalizedDoc.id))].sort(
+                compareFifoAscending
+              )
+            );
           }
         }
         fetchServerAuthoritativeDocs();
         return;
       }
 
-      if (incomingDoc && incomingDoc.id && !incomingDoc.deleted && !getDeletedDocumentIds().has(String(incomingDoc.id))) {
+      if (
+        incomingDoc &&
+        incomingDoc.id &&
+        !incomingDoc.deleted &&
+        !getDeletedDocumentIds().has(String(incomingDoc.id))
+      ) {
         const normalizedDoc = normalizeUploadedDocumentMetadata(incomingDoc) as CourseItem;
-        setStoredAdminDocs((prev) => [
-          normalizedDoc,
-          ...prev.filter((d: any) => String(d.id) !== String(normalizedDoc.id))
-        ]);
+        setStoredAdminDocs((prev) =>
+          [normalizedDoc, ...prev.filter((d: any) => String(d.id) !== String(normalizedDoc.id))].sort(
+            compareFifoAscending
+          )
+        );
         if (setCourses) {
-          setCourses((prev) => [
-            normalizedDoc,
-            ...prev.filter((c) => String(c.id) !== String(normalizedDoc.id))
-          ]);
+          setCourses((prev) =>
+            [normalizedDoc, ...prev.filter((c) => String(c.id) !== String(normalizedDoc.id))].sort(
+              compareFifoAscending
+            )
+          );
         }
-        setCourseHistoryPage(1);
       }
       fetchServerAuthoritativeDocs();
     };
@@ -173,7 +546,9 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
     try {
       bc = new BroadcastChannel("azed_docs_sync");
       bc.onmessage = (event) => syncFromStorageAndEvent(event);
-    } catch (e) {}
+    } catch {
+      // BroadcastChannel unavailable
+    }
 
     return () => {
       isMounted = false;
@@ -185,19 +560,22 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
       if (bc) {
         try {
           bc.close();
-        } catch (e) {}
+        } catch {
+          // Ignore close error
+        }
       }
     };
   }, []);
 
+  // Unified list strictly sorted by displayOrder (admin) then FIFO ascending
   const unifiedCourses = useMemo(() => {
     const deletedIds = getDeletedDocumentIds();
     const map = new Map<string, CourseItem>();
-    for (const item of [...storedAdminDocs, ...courses]) {
+    // Courses prop first, then storedAdminDocs (server-authoritative & optimistic drag state) wins on merge
+    for (const item of [...courses, ...storedAdminDocs]) {
       if (!item || !item.id) continue;
       const idStr = String(item.id);
       if (deletedIds.has(idStr)) continue;
-      // Filter out any transient local-only blob URLs that were not persisted on server
       if (typeof item.fileUrl === "string" && item.fileUrl.startsWith("blob:")) continue;
       if (!map.has(idStr)) {
         map.set(idStr, item);
@@ -205,54 +583,408 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
         map.set(idStr, { ...map.get(idStr)!, ...item });
       }
     }
-    return Array.from(map.values());
+    return Array.from(map.values()).sort(compareFifoAscending);
   }, [storedAdminDocs, courses]);
 
-  const filteredCourses = unifiedCourses.filter((c) => {
-    // 1. Filter by file type
-    if (courseFileTypeFilter !== "Tous") {
-      const ft = (c.fileType || "").toLowerCase();
-      if (courseFileTypeFilter === "jpg") {
-        if (ft !== "jpg" && ft !== "jpeg") return false;
-      } else if (ft !== courseFileTypeFilter.toLowerCase()) {
-        return false;
+  // Dynamic Format options (standard formats + any additional format present in DB) with counts
+  const formatFilterOptions: MultiSelectOption[] = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const doc of unifiedCourses) {
+      const fmt = normalizeDocFormat(doc);
+      counts.set(fmt, (counts.get(fmt) || 0) + 1);
+    }
+    const knownSet = new Set(STANDARD_FORMAT_OPTIONS.map((o) => o.value));
+    const merged: MultiSelectOption[] = STANDARD_FORMAT_OPTIONS.map((opt) => ({
+      value: opt.value,
+      label: opt.label,
+      count: counts.get(opt.value) || 0
+    }));
+    for (const [fmt, count] of counts.entries()) {
+      if (!knownSet.has(fmt)) {
+        merged.push({
+          value: fmt,
+          label: `Fichier .${fmt}`,
+          count
+        });
       }
     }
-    // 2. Filter by grade / level
-    if (courseGradeFilter !== "Tous" && courseGradeFilter !== "Tous les Niveaux") {
-      const docGrades = (c.target?.gradeLevels && c.target.gradeLevels.length > 0)
-        ? c.target.gradeLevels.map((g: string) => g.toLowerCase())
-        : [c.grade ? c.grade.toLowerCase() : ""];
-      const targetG = courseGradeFilter.toLowerCase();
-      const hasMatch = docGrades.some((g: string) => g.includes("tous") || g === targetG || (targetG.includes("4") && g.includes("4")) || (targetG.includes("3") && g.includes("3")));
-      if (!hasMatch) return false;
-    }
-    // 3. Filter by access status
-    if (coursePremiumFilter !== "ALL" && coursePremiumFilter !== "Tous") {
-      const normFilter = normalizePackName(coursePremiumFilter);
-      const tiers = Array.isArray(c.targetTiers) ? c.targetTiers : (Array.isArray(c.allowedTiers) ? c.allowedTiers : []);
-      if (tiers.length > 0) {
-        const matchesTier = tiers.some((t: string) => normalizePackName(t) === normFilter);
-        if (!matchesTier) return false;
-      } else {
-        const isPrem = Boolean(c.isPremium);
-        if (normFilter === "FREEMIUM" && isPrem) return false;
-        if (normFilter !== "FREEMIUM" && !isPrem) return false;
-      }
-    }
-    // 4. Text query filter
-    if (courseSearchText) {
-      const q = courseSearchText.toLowerCase();
-      const matchTitle = (c.title || "").toLowerCase().includes(q);
-      const matchModule = (c.module || "").toLowerCase().includes(q);
-      const matchFile = (c.attachmentName || "").toLowerCase().includes(q);
-      if (!matchTitle && !matchModule && !matchFile) return false;
-    }
-    return true;
-  });
+    return merged;
+  }, [unifiedCourses]);
 
-  const itemsPerPage = 10;
-  const paginatedCourses = filteredCourses.slice((courseHistoryPage - 1) * itemsPerPage, courseHistoryPage * itemsPerPage);
+  // Grade options with live counts
+  const gradeFilterOptions: MultiSelectOption[] = useMemo(() => {
+    return GRADE_FILTER_OPTIONS.map((opt) => {
+      const count = unifiedCourses.filter((doc) =>
+        matchesSingleGradeFilter(extractDocGrades(doc), opt.value)
+      ).length;
+      return {
+        value: opt.value,
+        label: opt.label,
+        count
+      };
+    });
+  }, [unifiedCourses]);
+
+  // Access tier options with live counts
+  const tierFilterOptions: MultiSelectOption[] = useMemo(() => {
+    return TIER_FILTER_OPTIONS.map((opt) => {
+      const normOpt = normalizePackName(opt.value);
+      const count = unifiedCourses.filter((doc) =>
+        extractDocTiers(doc).some((t) => normalizePackName(t) === normOpt)
+      ).length;
+      return {
+        value: opt.value,
+        label: opt.label,
+        accentClassName: opt.accentClassName,
+        count
+      };
+    });
+  }, [unifiedCourses]);
+
+  // Multi-select filtering: OR within each filter, AND across all filters + title search
+  const filteredCourses = useMemo(() => {
+    return unifiedCourses.filter((c) => {
+      // 1. Formats (OR)
+      if (selectedFormats.length > 0) {
+        const docFmt = normalizeDocFormat(c);
+        const matchesFmt = selectedFormats.some((sel) => {
+          const normSel = sel.toLowerCase().trim().replace(/^\./, "");
+          if (normSel === "jpg") return docFmt === "jpg" || docFmt === "jpeg";
+          return docFmt === normSel;
+        });
+        if (!matchesFmt) return false;
+      }
+
+      // 2. Grades (OR)
+      if (selectedGrades.length > 0) {
+        const docGrades = extractDocGrades(c);
+        const matchesGrade = selectedGrades.some((sel) => matchesSingleGradeFilter(docGrades, sel));
+        if (!matchesGrade) return false;
+      }
+
+      // 3. Access Tiers (OR)
+      if (selectedTiers.length > 0) {
+        const docTiers = extractDocTiers(c);
+        const matchesTier = selectedTiers.some((sel) => {
+          const normSel = normalizePackName(sel);
+          return docTiers.some((t) => normalizePackName(t) === normSel);
+        });
+        if (!matchesTier) return false;
+      }
+
+      // 4. Text search
+      if (courseSearchText.trim()) {
+        const q = courseSearchText.trim().toLowerCase();
+        const matchTitle = (c.title || "").toLowerCase().includes(q);
+        const matchModule = (c.module || c.chapterTitle || "").toLowerCase().includes(q);
+        const matchFile = (c.attachmentName || c.fileName || "").toLowerCase().includes(q);
+        if (!matchTitle && !matchModule && !matchFile) return false;
+      }
+
+      return true;
+    });
+  }, [unifiedCourses, selectedFormats, selectedGrades, selectedTiers, courseSearchText]);
+
+  const hasActiveFilters =
+    selectedFormats.length > 0 ||
+    selectedGrades.length > 0 ||
+    selectedTiers.length > 0 ||
+    courseSearchText.trim().length > 0;
+
+  const activeFiltersCount =
+    selectedFormats.length +
+    selectedGrades.length +
+    selectedTiers.length +
+    (courseSearchText.trim() ? 1 : 0);
+
+  const clearAllFilters = () => {
+    setSelectedFormats([]);
+    setSelectedGrades([]);
+    setSelectedTiers([]);
+    setCourseSearchText("");
+    setCourseHistoryPage(1);
+  };
+
+  // Clamp page index when filters narrow the list
+  const totalPages = Math.max(1, Math.ceil(filteredCourses.length / ITEMS_PER_PAGE));
+  useEffect(() => {
+    if (courseHistoryPage > totalPages) {
+      setCourseHistoryPage(totalPages);
+    }
+  }, [courseHistoryPage, totalPages]);
+
+  const pageOffset = (courseHistoryPage - 1) * ITEMS_PER_PAGE;
+  const paginatedCourses = useMemo(
+    () => filteredCourses.slice(pageOffset, pageOffset + ITEMS_PER_PAGE),
+    [filteredCourses, pageOffset]
+  );
+
+  // Compute live visual order during drag preview
+  const displayedCourses = useMemo<CourseItem[]>(() => {
+    if (!activeDrag) return paginatedCourses;
+    return reorderArray<CourseItem>(paginatedCourses, activeDrag.startIndex, activeDrag.currentIndex);
+  }, [paginatedCourses, activeDrag]);
+
+  const builtDocs = useMemo(
+    () => displayedCourses.map((c) => buildPublicationDoc(c)),
+    [displayedCourses]
+  );
+
+  const draggedDoc = useMemo(() => {
+    if (!activeDrag) return null;
+    const found = paginatedCourses.find((c) => String(c.id) === activeDrag.id);
+    return found ? buildPublicationDoc(found) : null;
+  }, [activeDrag, paginatedCourses]);
+
+  // Persist reordered sequence optimistically + backend PATCH + WS broadcast
+  const commitReorder = useCallback(
+    async (fromPageIndex: number, toPageIndex: number) => {
+      if (fromPageIndex === toPageIndex) return;
+      const fromFilteredIdx = pageOffset + fromPageIndex;
+      const toFilteredIdx = pageOffset + toPageIndex;
+      if (
+        fromFilteredIdx < 0 ||
+        toFilteredIdx < 0 ||
+        fromFilteredIdx >= filteredCourses.length ||
+        toFilteredIdx >= filteredCourses.length
+      ) {
+        return;
+      }
+
+      const previousDocs: CourseItem[] = [...unifiedCourses];
+      const filteredIds: string[] = filteredCourses.map((c) => String(c.id));
+      const reorderedFilteredIds: string[] = reorderArray<string>(filteredIds, fromFilteredIdx, toFilteredIdx);
+
+      // Slot the reordered visible IDs back into their exact indices within unifiedCourses
+      // so filtered-out documents keep their exact relative positions.
+      const filteredIdSet = new Set(filteredIds);
+      const docById = new Map<string, CourseItem>(unifiedCourses.map((d) => [String(d.id), d]));
+      let visibleCursor = 0;
+      const nextUnified: CourseItem[] = unifiedCourses.map((doc) => {
+        const idStr = String(doc.id);
+        if (!filteredIdSet.has(idStr)) return doc;
+        const nextId = reorderedFilteredIds[visibleCursor++];
+        return docById.get(nextId) || doc;
+      });
+
+      const stampedNextUnified: CourseItem[] = nextUnified.map((doc, idx) => ({
+        ...doc,
+        displayOrder: idx,
+        sortOrder: idx
+      }));
+
+      const orderedItems = stampedNextUnified.map((doc, idx) => ({
+        id: String(doc.id),
+        displayOrder: idx
+      }));
+
+      // Optimistic UI update
+      reorderInFlightRef.current = true;
+      setIsSavingOrder(true);
+      setStoredAdminDocs(stampedNextUnified);
+      if (setCourses) {
+        setCourses(stampedNextUnified);
+      }
+
+      const movedDoc = filteredCourses[fromFilteredIdx];
+      setLiveAnnouncement(
+        `« ${movedDoc?.title || "Document"} » déplacé en position ${toFilteredIdx + 1} sur ${filteredCourses.length}.`
+      );
+
+      try {
+        const res = await fetch("/api/documents/reorder", {
+          method: "PATCH",
+          headers: getCurrentAdminHeaders(),
+          body: JSON.stringify({ orderedItems })
+        });
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson?.error || "Impossible de sauvegarder l'ordre des documents.");
+        }
+
+        // Persist updated displayOrder in local storage & clear student session cache
+        mergeAndPersistDocuments(stampedNextUnified);
+        clearStudentSessionCache();
+
+        try {
+          const bc = new BroadcastChannel("azed_docs_sync");
+          bc.postMessage({ type: "DOCUMENTS_REORDERED", orderedItems });
+          bc.close();
+        } catch {
+          // Ignore BroadcastChannel errors
+        }
+
+        showToast("Ordre mis à jour et synchronisé avec les élèves", "success");
+      } catch (err: any) {
+        // Rollback to previous order on failure
+        setStoredAdminDocs(previousDocs);
+        if (setCourses) {
+          setCourses(previousDocs);
+        }
+        mergeAndPersistDocuments(previousDocs);
+        showToast(
+          err?.message || "Erreur réseau : l'ordre précédent a été restauré.",
+          "error"
+        );
+      } finally {
+        setIsSavingOrder(false);
+        // Short grace window so our own WS broadcast echo does not trigger a redundant flash
+        window.setTimeout(() => {
+          reorderInFlightRef.current = false;
+        }, 450);
+      }
+    },
+    [filteredCourses, pageOffset, setCourses, showToast, unifiedCourses]
+  );
+
+  // Global pointer move/up listeners for smooth 2D grid drag
+  useEffect(() => {
+    const handlePointerMove = (event: PointerEvent) => {
+      const pending = pendingDragRef.current;
+      if (pending && !activeDragRef.current) {
+        if (event.pointerId !== pending.pointerId) return;
+        const dx = event.clientX - pending.startX;
+        const dy = event.clientY - pending.startY;
+        if (Math.hypot(dx, dy) < DRAG_ACTIVATION_THRESHOLD_PX) return;
+
+        const started: ActiveDragState = {
+          id: pending.id,
+          startIndex: pending.index,
+          currentIndex: pending.index,
+          pointerX: event.clientX,
+          pointerY: event.clientY,
+          offsetX: pending.offsetX,
+          offsetY: pending.offsetY,
+          width: pending.width,
+          height: pending.height
+        };
+        activeDragRef.current = started;
+        setActiveDrag(started);
+        document.body.style.userSelect = "none";
+        document.body.style.cursor = "grabbing";
+      }
+
+      const current = activeDragRef.current;
+      if (!current) return;
+
+      // Hit-test target card index using bounding boxes of rendered cards
+      const previewOrder: CourseItem[] = reorderArray<CourseItem>(
+        paginatedCourses,
+        current.startIndex,
+        current.currentIndex
+      );
+      let nextIndex = current.currentIndex;
+
+      let bestDistance = Number.POSITIVE_INFINITY;
+      let hitIndex = -1;
+
+      previewOrder.forEach((doc, idx) => {
+        const el = cardRefs.current.get(String(doc.id));
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+        const insideX = event.clientX >= rect.left && event.clientX <= rect.right;
+        const insideY = event.clientY >= rect.top && event.clientY <= rect.bottom;
+        if (insideX && insideY) {
+          hitIndex = idx;
+        }
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const dist = Math.hypot(event.clientX - cx, event.clientY - cy);
+        if (dist < bestDistance) {
+          bestDistance = dist;
+          if (hitIndex === -1) {
+            nextIndex = idx;
+          }
+        }
+      });
+
+      if (hitIndex !== -1) {
+        nextIndex = hitIndex;
+      }
+
+      const updated: ActiveDragState = {
+        ...current,
+        pointerX: event.clientX,
+        pointerY: event.clientY,
+        currentIndex: nextIndex
+      };
+      activeDragRef.current = updated;
+      setActiveDrag(updated);
+    };
+
+    const finishDrag = () => {
+      pendingDragRef.current = null;
+      const current = activeDragRef.current;
+      if (!current) return;
+
+      activeDragRef.current = null;
+      setActiveDrag(null);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+
+      if (current.startIndex !== current.currentIndex) {
+        commitReorder(current.startIndex, current.currentIndex);
+      }
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("pointercancel", finishDrag);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", finishDrag);
+      window.removeEventListener("pointercancel", finishDrag);
+      document.body.style.userSelect = "";
+      document.body.style.cursor = "";
+    };
+  }, [paginatedCourses, commitReorder]);
+
+  const startCardPointerDown = (
+    event: React.PointerEvent<HTMLElement>,
+    docId: string,
+    index: number,
+    fromHandle: boolean
+  ) => {
+    if (event.button !== 0 || isSavingOrder) return;
+    if (!fromHandle) {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("button, a, input, select, textarea, [data-no-drag='true']")) {
+        return;
+      }
+    }
+
+    const cardEl = cardRefs.current.get(docId);
+    if (!cardEl) return;
+    const rect = cardEl.getBoundingClientRect();
+
+    pendingDragRef.current = {
+      id: docId,
+      index,
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      offsetX: event.clientX - rect.left,
+      offsetY: event.clientY - rect.top,
+      width: rect.width,
+      height: rect.height
+    };
+  };
+
+  const handleHandleKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!event.altKey || isSavingOrder) return;
+    if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      if (index > 0) {
+        event.preventDefault();
+        commitReorder(index, index - 1);
+      }
+    } else if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      if (index < paginatedCourses.length - 1) {
+        event.preventDefault();
+        commitReorder(index, index + 1);
+      }
+    }
+  };
 
   const requestDeleteCourse = (courseObj: any) => {
     setDocToDelete(courseObj);
@@ -269,14 +1001,20 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData?.error || errData?.message || "Échec de la suppression sur le serveur.");
+        throw new Error(
+          errData?.error || errData?.message || "Échec de la suppression sur le serveur."
+        );
       }
 
       deleteStoredDocument(courseId, { skipRealtimeEvent: true });
       deleteGlobalDocument(courseId);
-      setStoredAdminDocs((prev) => prev.filter((c) => String(c.id) !== courseId && String((c as any)._id) !== courseId));
+      setStoredAdminDocs((prev) =>
+        prev.filter((c) => String(c.id) !== courseId && String((c as any)._id) !== courseId)
+      );
       if (setCourses) {
-        setCourses((prev) => prev.filter((c) => String(c.id) !== courseId && String((c as any)._id) !== courseId));
+        setCourses((prev) =>
+          prev.filter((c) => String(c.id) !== courseId && String((c as any)._id) !== courseId)
+        );
       }
       try {
         window.dispatchEvent(
@@ -285,12 +1023,14 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
           })
         );
         window.dispatchEvent(new Event("zed-documents-updated"));
-      } catch (e) {}
-      if (onShowFeedback) onShowFeedback("Document supprimé définitivement avec succès.", "success");
+      } catch {
+        // Ignore event dispatch errors
+      }
+      showToast("Document supprimé définitivement avec succès.", "success");
       setDocToDelete(null);
       if (onRefresh) onRefresh();
     } catch (err: any) {
-      if (onShowFeedback) onShowFeedback(err.message || "Erreur de suppression", "error");
+      showToast(err.message || "Erreur de suppression", "error");
     } finally {
       setIsDeleting(false);
     }
@@ -301,7 +1041,9 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
       localStorage.setItem("zed_editing_doc", JSON.stringify(courseObj));
       localStorage.setItem("zed_editing_doc_id", String(courseObj.id));
       sessionStorage.setItem("edit_course_data", JSON.stringify(courseObj));
-    } catch (e) {}
+    } catch {
+      // Ignore storage quota errors
+    }
 
     if (onEditCourse) {
       onEditCourse(courseObj);
@@ -310,30 +1052,237 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
     }
   };
 
+  const renderCardInner = (
+    pubDoc: BuiltPublicationDoc,
+    visualIndex: number,
+    isOverlay: boolean
+  ) => {
+    const globalPosition = pageOffset + visualIndex + 1;
+    const cleanFmt = pubDoc.fileFormat.toLowerCase().replace(/^\./, "");
+
+    return (
+      <>
+        {/* 1. Haut de carte : Poignée de déplacement + Catégorie + Format */}
+        <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800/80">
+          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+            <button
+              type="button"
+              onPointerDown={
+                isOverlay
+                  ? undefined
+                  : (e) => {
+                      e.stopPropagation();
+                      startCardPointerDown(e, pubDoc.id, visualIndex, true);
+                    }
+              }
+              onKeyDown={isOverlay ? undefined : (e) => handleHandleKeyDown(e, visualIndex)}
+              aria-label={`Déplacer « ${pubDoc.title} » (Alt + Flèches ou glisser-déposer)`}
+              title="Glisser pour réorganiser (Alt + Flèches au clavier)"
+              className="inline-flex items-center justify-center w-6 h-6 rounded-md text-slate-400 hover:text-emerald-700 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 transition-colors cursor-grab active:cursor-grabbing touch-none shrink-0"
+            >
+              <GripVertical size={15} />
+            </button>
+
+            <span
+              className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded-md shadow-2xs !leading-tight ${getCategoryStyle(
+                pubDoc.category
+              )}`}
+            >
+              {getCategoryDisplayName(pubDoc.category)}
+            </span>
+
+            <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200/70 dark:border-purple-800/70 !leading-tight">
+              .{cleanFmt}
+            </span>
+          </div>
+
+          <span
+            className="shrink-0 text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200/70 dark:border-slate-700 !leading-tight"
+            title={`Position #${globalPosition}`}
+          >
+            #{globalPosition}
+          </span>
+        </div>
+
+        {/* 2. Badges académiques & accès (100% conservés) */}
+        <div className="flex flex-wrap items-center gap-1 pt-2.5">
+          {pubDoc.target.gradeLevels.map((grade, i) => (
+            <span
+              key={`grade-${i}`}
+              className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/60 !leading-tight"
+            >
+              {grade}
+            </span>
+          ))}
+
+          {pubDoc.target.streams.map((stream, i) => (
+            <span
+              key={`stream-${i}`}
+              className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60 !leading-tight max-w-full truncate"
+              title={stream}
+            >
+              {stream}
+            </span>
+          ))}
+
+          {pubDoc.trimester && (
+            <span className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-sky-100 dark:bg-sky-950/50 text-sky-800 dark:text-sky-300 !leading-tight">
+              {pubDoc.trimester}
+            </span>
+          )}
+        </div>
+
+        {/* Badges d'accès (FREEMIUM / ESSENTIEL / LIVE+ / REVISION+ / INTEGRAL) */}
+        <div className="flex flex-wrap items-center gap-1 pt-1.5">
+          {pubDoc.allowedBadges.map((tier) => (
+            <StudentBadgeView key={tier} badge={tier} />
+          ))}
+        </div>
+
+        {/* 3. Corps central : Titre + lien Support cliquable */}
+        <div className="pt-2.5 space-y-1.5 flex-1">
+          <h4
+            title={pubDoc.title}
+            className="text-[13.5px] font-extrabold text-slate-900 dark:text-white line-clamp-2 !leading-snug"
+          >
+            {pubDoc.title}
+          </h4>
+
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 min-w-0">
+            <span className="shrink-0 font-medium">Support :</span>
+            <button
+              type="button"
+              data-no-drag="true"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleViewDocument(pubDoc, e);
+              }}
+              className="min-w-0 max-w-full inline-flex items-center gap-1 font-mono text-[11px] text-blue-700 dark:text-blue-300 hover:text-blue-900 bg-slate-100 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-blue-950/40 px-1.5 py-0.5 rounded border border-slate-200 dark:border-slate-700 hover:border-blue-300 transition cursor-pointer !leading-tight"
+              title={`Cliquer pour ouvrir : ${pubDoc.fileName}`}
+            >
+              <span className="truncate">{pubDoc.fileName}</span>
+              <ExternalLink size={11} className="shrink-0 text-blue-600 dark:text-blue-400" />
+            </button>
+          </div>
+        </div>
+
+        {/* 4. Métadonnées compactes : Date, Téléchargements, Section Élève */}
+        <div className="pt-2.5 mt-2.5 border-t border-slate-100 dark:border-slate-800/70 space-y-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="inline-flex items-center gap-1 truncate !leading-tight"
+              title={`Mis en ligne le : ${pubDoc.formattedDate}`}
+            >
+              <Calendar size={11} className="shrink-0 text-slate-400" />
+              <span className="truncate font-medium text-slate-600 dark:text-slate-300">
+                {pubDoc.formattedDate}
+              </span>
+            </span>
+            <span
+              className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 text-[10px] font-semibold tabular-nums !leading-tight"
+              title={`${pubDoc.metadata.downloadsCount} téléchargements`}
+            >
+              <Download size={10} className="shrink-0" />
+              <span>{pubDoc.metadata.downloadsCount}</span>
+            </span>
+          </div>
+
+          <div
+            className="flex items-center gap-1 text-[10.5px] text-indigo-600 dark:text-indigo-400 font-semibold min-w-0 !leading-tight"
+            title={`Section Élève : ${pubDoc.metadata.studentSectionPath}`}
+          >
+            <MapPin size={11} className="shrink-0 text-indigo-500" />
+            <span className="truncate">{pubDoc.metadata.studentSectionPath}</span>
+          </div>
+        </div>
+
+        {/* 5. Pied de carte : Actions conservées à 100% */}
+        <div className="pt-2.5 mt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center gap-1.5">
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleViewDocument(pubDoc, e);
+            }}
+            className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 border border-emerald-200 dark:border-emerald-800/70 rounded-lg transition cursor-pointer !leading-tight"
+            title="Voir / Ouvrir le document"
+          >
+            <Eye size={13} className="shrink-0" />
+            <span className="truncate">Voir / Ouvrir</span>
+          </button>
+
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleEditDocument({ ...pubDoc.raw, ...pubDoc } as any);
+            }}
+            className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-[11px] font-bold text-blue-600 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800/70 rounded-lg transition cursor-pointer !leading-tight"
+            title="Modifier ce document"
+          >
+            <Edit3 size={12} className="shrink-0" />
+            <span>Modifier</span>
+          </button>
+
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              requestDeleteCourse(pubDoc.raw);
+            }}
+            className="inline-flex items-center justify-center p-1.5 text-rose-500 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800/70 rounded-lg transition-colors cursor-pointer shrink-0"
+            title="Supprimer ce document"
+            aria-label={`Supprimer ${pubDoc.title}`}
+          >
+            <Trash2 size={14} />
+          </button>
+        </div>
+      </>
+    );
+  };
+
   return (
-    <div className="border border-[#E5E7EB] dark:border-slate-800 rounded-2xl p-5 bg-white dark:bg-slate-900 shadow-xs space-y-5 max-w-5xl mx-auto text-left">
-      <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-2 border-b border-gray-100 dark:border-slate-800 pb-3">
-        <div className="text-left">
-          <h3 className="font-extrabold text-[#0F1E36] dark:text-white text-sm flex items-center gap-2">
-            <BookOpen className="text-blue-600" size={18} />
+    <div className="border border-[#E5E7EB] dark:border-slate-800 rounded-2xl p-5 bg-white dark:bg-slate-900 shadow-xs space-y-5 max-w-7xl mx-auto text-left">
+      {/* Screen-reader live region for reorder feedback */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
+
+      {/* En-tête */}
+      <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3 border-b border-gray-100 dark:border-slate-800 pb-3.5">
+        <div className="text-left space-y-0.5">
+          <h3 className="font-extrabold text-[#0F1E36] dark:text-white text-sm flex items-center gap-2 !leading-snug">
+            <BookOpen className="text-blue-600 shrink-0" size={18} />
             <span>Gestion des Documents & Ressources Pédagogiques</span>
           </h3>
-          <p className="text-[11px] text-gray-400">
-            Visualisez les badges dynamiques (Niveau, Filière, Catégorie, Trimestre, Format, Accès) et les documents publiés.
+          <p className="text-[11.5px] text-slate-500 dark:text-slate-400 !leading-snug">
+            Glissez-déposez les cartes pour réorganiser l&apos;ordre d&apos;affichage global — synchronisé instantanément avec l&apos;espace élève.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] font-bold bg-[#0F1E36] text-white px-2.5 py-1 rounded-full self-start sm:self-auto uppercase tracking-wider">
-            {filteredCourses.length !== unifiedCourses.length 
-              ? `${filteredCourses.length} filtrés sur ${unifiedCourses.length}` 
-              : `${unifiedCourses.length} documents`
-            }
+
+        <div className="flex flex-wrap items-center gap-2">
+          {isSavingOrder && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-2.5 py-1 rounded-full !leading-none">
+              <Loader2 size={12} className="animate-spin" />
+              <span>Synchronisation...</span>
+            </span>
+          )}
+
+          <span className="text-[10.5px] font-bold bg-[#0F1E36] text-white px-2.5 py-1 rounded-full uppercase tracking-wider !leading-tight">
+            {filteredCourses.length !== unifiedCourses.length
+              ? `${filteredCourses.length} filtrés sur ${unifiedCourses.length}`
+              : `${unifiedCourses.length} documents`}
           </span>
+
           {onNavigateToUpload && (
             <button
               type="button"
               onClick={onNavigateToUpload}
-              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs"
+              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-xs !leading-tight"
             >
               <Plus size={13} />
               <span>Nouveau Document</span>
@@ -342,203 +1291,267 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
         </div>
       </div>
 
-      {/* Rechercher et Filtres interactifs */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-gray-100 dark:border-slate-800 text-xs text-left">
-        {/* Recherche textuelle */}
-        <div className="space-y-1">
-          <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wide">🔍 Recherche par titre</label>
-          <input 
-            type="text"
-            placeholder="Saisir un mot-clé..."
-            value={courseSearchText}
-            onChange={(e) => setCourseSearchText(e.target.value)}
-            className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-lg text-slate-950 dark:text-white focus:ring-1 focus:ring-[#10B981] focus:outline-hidden"
+      {/* Toast discret de synchronisation */}
+      {localToast && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-all ${
+            localToast.type === "success"
+              ? "bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200"
+              : "bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {localToast.type === "success" ? (
+              <CheckCircle2 size={15} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+            ) : (
+              <AlertTriangle size={15} className="text-rose-600 dark:text-rose-400 shrink-0" />
+            )}
+            <span>{localToast.msg}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setLocalToast(null)}
+            className="p-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+            aria-label="Fermer la notification"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      {/* Barre de recherche et Filtres Multi-Sélection par Cases à Cocher */}
+      <div className="bg-slate-50 dark:bg-slate-800/40 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 space-y-3 text-left">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+          {/* Recherche textuelle */}
+          <div className="space-y-1">
+            <label
+              htmlFor="admin-docs-search"
+              className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide !leading-tight"
+            >
+              <Search size={11} className="shrink-0" />
+              <span>Recherche par titre</span>
+            </label>
+            <div className="relative">
+              <input
+                id="admin-docs-search"
+                type="text"
+                placeholder="Saisir un mot-clé..."
+                value={courseSearchText}
+                onChange={(e) => {
+                  setCourseSearchText(e.target.value);
+                  setCourseHistoryPage(1);
+                }}
+                className="w-full h-9 pl-3 pr-8 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:outline-hidden !leading-tight"
+              />
+              {courseSearchText && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCourseSearchText("");
+                    setCourseHistoryPage(1);
+                  }}
+                  aria-label="Effacer la recherche"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Format (Multi-Select Checkboxes) */}
+          <MultiSelectCheckboxFilter
+            id="admin-docs-filter-format"
+            label="Format"
+            icon={<FolderOpen size={11} />}
+            placeholder="Tous les formats"
+            options={formatFilterOptions}
+            selectedValues={selectedFormats}
+            onChange={(next) => {
+              setSelectedFormats(next);
+              setCourseHistoryPage(1);
+            }}
+          />
+
+          {/* Niveau Scolaire (Multi-Select Checkboxes) */}
+          <MultiSelectCheckboxFilter
+            id="admin-docs-filter-grade"
+            label="Niveau Scolaire"
+            icon={<GraduationCap size={11} />}
+            placeholder="Tous les niveaux"
+            options={gradeFilterOptions}
+            selectedValues={selectedGrades}
+            onChange={(next) => {
+              setSelectedGrades(next);
+              setCourseHistoryPage(1);
+            }}
+          />
+
+          {/* Statut d'Accès (Multi-Select Checkboxes) */}
+          <MultiSelectCheckboxFilter
+            id="admin-docs-filter-tier"
+            label="Statut d'Accès"
+            icon={<ShieldCheck size={11} />}
+            placeholder="Tous les accès"
+            options={tierFilterOptions}
+            selectedValues={selectedTiers}
+            onChange={(next) => {
+              setSelectedTiers(next);
+              setCourseHistoryPage(1);
+            }}
           />
         </div>
 
-        {/* Type de Fichier */}
-        <div className="space-y-1">
-          <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wide">📁 Format</label>
-          <select
-            value={courseFileTypeFilter}
-            onChange={(e) => setCourseFileTypeFilter(e.target.value)}
-            className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-lg text-slate-950 dark:text-white focus:ring-1 focus:ring-[#10B981] focus:outline-hidden cursor-pointer"
-          >
-            <option value="Tous">Tous les formats</option>
-            <option value="pdf">📄 Document PDF (.pdf)</option>
-            <option value="mp4">🎥 Vidéo YouTube (.mp4)</option>
-            <option value="png">🖼️ Image PNG (.png)</option>
-            <option value="jpg">🖼️ Image JPG (.jpg, .jpeg)</option>
-            <option value="webp">🖼️ Image WEBP (.webp)</option>
-            <option value="py">🐍 Script Python (.py)</option>
-            <option value="txt">📝 Exercice texte (.txt)</option>
-          </select>
-        </div>
+        {/* Bandeau de résumé des filtres actifs + bouton global Effacer les filtres */}
+        {hasActiveFilters && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mr-1">
+                Filtres actifs ({activeFiltersCount}) :
+              </span>
 
-        {/* Niveau Élève */}
-        <div className="space-y-1">
-          <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wide">🎓 Niveau Scolaire</label>
-          <select
-            value={courseGradeFilter}
-            onChange={(e) => setCourseGradeFilter(e.target.value)}
-            className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-lg text-slate-950 dark:text-white focus:ring-1 focus:ring-[#10B981] focus:outline-hidden cursor-pointer"
-          >
-            <option value="Tous les Niveaux">Tous les Niveaux</option>
-            {GRADES_OPTIONS.map((g) => (
-              <option key={g} value={g}>{g}</option>
-            ))}
-          </select>
-        </div>
+              {selectedFormats.map((fmt) => (
+                <button
+                  key={`chip-fmt-${fmt}`}
+                  type="button"
+                  onClick={() => setSelectedFormats((prev) => prev.filter((v) => v !== fmt))}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-200 text-[10.5px] font-semibold hover:bg-purple-200/80 transition cursor-pointer !leading-tight"
+                >
+                  <span>.{fmt}</span>
+                  <X size={10} />
+                </button>
+              ))}
 
-        {/* Offre Premium vs Gratuit */}
-        <div className="space-y-1">
-          <label className="block text-[10px] font-bold text-gray-500 uppercase tracking-wide">💎 Statut d'Accès</label>
-          <select
-            value={coursePremiumFilter}
-            onChange={(e) => setCoursePremiumFilter(e.target.value)}
-            className="w-full px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-[#CBD5E1] dark:border-slate-700 rounded-lg text-slate-950 dark:text-white focus:ring-1 focus:ring-[#10B981] focus:outline-hidden cursor-pointer"
-          >
-            <option value="ALL">Tous les accès</option>
-            <option value="FREEMIUM">FREEMIUM</option>
-            <option value="ESSENTIEL">ESSENTIEL</option>
-            <option value="LIVE+">LIVE+</option>
-            <option value="REVISION+">REVISION+</option>
-            <option value="INTEGRAL">INTEGRAL</option>
-          </select>
-        </div>
-      </div>
-      
-      <div className="space-y-4 max-h-[700px] overflow-y-auto pr-1">
-        {filteredCourses.length === 0 ? (
-          <div className="text-center p-8 bg-gray-50 dark:bg-slate-800/40 rounded-xl space-y-3 border border-dashed border-[#CBD5E1] dark:border-slate-700">
-            <p className="text-gray-400 italic font-mono text-xs">
-              Aucun document ne correspond aux filtres sélectionnés.
-            </p>
+              {selectedGrades.map((grade) => (
+                <button
+                  key={`chip-grade-${grade}`}
+                  type="button"
+                  onClick={() => setSelectedGrades((prev) => prev.filter((v) => v !== grade))}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 text-[10.5px] font-semibold hover:bg-blue-200/80 transition cursor-pointer !leading-tight"
+                >
+                  <span>{grade}</span>
+                  <X size={10} />
+                </button>
+              ))}
+
+              {selectedTiers.map((tier) => (
+                <button
+                  key={`chip-tier-${tier}`}
+                  type="button"
+                  onClick={() => setSelectedTiers((prev) => prev.filter((v) => v !== tier))}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-[10.5px] font-semibold hover:bg-emerald-200/80 transition cursor-pointer !leading-tight"
+                >
+                  <span>{tier}</span>
+                  <X size={10} />
+                </button>
+              ))}
+
+              {courseSearchText.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setCourseSearchText("")}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-100 text-[10.5px] font-semibold hover:bg-slate-300 transition cursor-pointer !leading-tight"
+                >
+                  <span>« {courseSearchText.trim()} »</span>
+                  <X size={10} />
+                </button>
+              )}
+            </div>
+
             <button
               type="button"
-              onClick={() => {
-                setCourseFileTypeFilter("Tous");
-                setCourseGradeFilter("Tous");
-                setCoursePremiumFilter("Tous");
-                setCourseSearchText("");
-              }}
-              className="px-3.5 py-1.5 bg-[#10B981] hover:bg-emerald-600 text-white rounded-lg text-[10.5px] font-bold uppercase transition cursor-pointer"
+              onClick={clearAllFilters}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-rose-600 hover:border-rose-300 dark:hover:text-rose-400 transition cursor-pointer !leading-tight"
             >
-              Réinitialiser les filtres
+              <RotateCcw size={11} />
+              <span>Effacer les filtres</span>
             </button>
           </div>
-        ) : (
-          paginatedCourses.map((c) => {
-            const gradeList = c.target?.gradeLevels && c.target.gradeLevels.length > 0
-              ? c.target.gradeLevels
-              : c.grade 
-              ? (c.grade === "Tous" || c.grade === "Tous les niveaux" ? ["Tous les niveaux"] : c.grade.split(',').map((s: string) => s.trim()))
-              : ["Tous les niveaux"];
-
-            const streamList = c.target?.streams && c.target.streams.length > 0
-              ? c.target.streams
-              : c.section
-              ? (c.section === "Tous" || c.section === "Toutes les filières" || c.section === "Toutes les sections" ? ["Toutes les filières"] : c.section.split(',').map((s: string) => s.trim()))
-              : ["Toutes les filières"];
-
-            const catRaw = (c.category || c.contentType || 'course').toLowerCase();
-            let catFormatted = 'Fiches & cours';
-            if (catRaw === 'exercise_corrected' || catRaw.includes('correction')) catFormatted = 'Zone Correction';
-            else if (catRaw === 'exercise' || catRaw.includes('devoir') || catRaw.includes('exercice') || catRaw === 'devoirs_exercices_fiches_cours') catFormatted = 'Devoirs & Exercices';
-            else if (catRaw === 'revision' || catRaw.includes('examen') || catRaw.includes('live')) catFormatted = 'Révision (Live Énoncé / Replay)';
-            else if (catRaw === 'quiz') catFormatted = 'Quiz Interactifs';
-            else if (catRaw === 'course' || catRaw.includes('cours') || catRaw.includes('fiche')) catFormatted = 'Fiches & cours';
-
-            const fmtRaw = (c.fileFormat || c.fileType || 'pdf').toUpperCase();
-            const trimRaw = c.trimester || c.trimestre || '1er Trimestre';
-            let trimFormatted = trimRaw;
-            if (trimRaw === '1ere trimestre' || trimRaw === '1') trimFormatted = '1er Trimestre';
-            else if (trimRaw === '2eme trimestre' || trimRaw === '2') trimFormatted = '2ème Trimestre';
-            else if (trimRaw === '3eme trimestre' || trimRaw === '3') trimFormatted = '3ème Trimestre';
-            else if (trimRaw === 'revision') trimFormatted = 'Période Révision';
-
-            const isPrem = typeof c.isPremium === 'boolean' ? c.isPremium : true;
-            const accessFormatted = c.accessType || (isPrem ? 'Premium' : 'Gratuit');
-            const resolvedUrl = getFileAccessUrl(c);
-
-            const fileNameStr =
-              c.fileName ||
-              c.attachmentName ||
-              (resolvedUrl && !resolvedUrl.startsWith('data:') && !resolvedUrl.startsWith('blob:')
-                ? resolvedUrl.split('/').pop()
-                : '') ||
-              `${c.title}.${fmtRaw.toLowerCase()}`;
-
-            const sectionPath = c.metadata?.studentSectionPath || (
-              catFormatted.includes('cours') || catFormatted.includes('fiche')
-                ? "Espace Élève ➔ Apprentissage & Révisions ➔ Fiches & cours"
-                : catFormatted.includes('Correction')
-                ? "Espace Élève ➔ Zone Correction"
-                : catFormatted.includes('Devoirs')
-                ? "Espace Élève ➔ Apprentissage & Révisions ➔ Devoirs & Exercices"
-                : catFormatted.includes('Quiz')
-                ? "Espace Élève ➔ Quiz Interactifs"
-                : "Espace Élève ➔ Apprentissage & Révisions"
-            );
-
-            const docTiers: string[] = (Array.isArray(c.allowedTiers) && c.allowedTiers.length > 0)
-              ? c.allowedTiers
-              : (Array.isArray(c.accessTiers) && c.accessTiers.length > 0)
-              ? c.accessTiers
-              : (Array.isArray((c as any).tiers) && (c as any).tiers.length > 0)
-              ? (c as any).tiers
-              : (Array.isArray(c.targetTiers) && c.targetTiers.length > 0)
-              ? c.targetTiers
-              : (Array.isArray(c.target?.userCategories) && c.target.userCategories.length > 0)
-              ? c.target.userCategories
-              : ['FREEMIUM'];
-
-            const publicationDoc = {
-              id: c.id,
-              title: c.title,
-              chapterTitle: c.module || c.chapterTitle || 'Général',
-              fileName: fileNameStr,
-              attachmentName: fileNameStr,
-              fileUrl: resolvedUrl,
-              videoUrl: resolvedUrl,
-              fileData: '',
-              blobUrl: '',
-              fileFormat: fmtRaw,
-              category: catFormatted,
-              trimester: trimFormatted,
-              accessType: accessFormatted,
-              allowedTiers: docTiers,
-              accessTiers: docTiers,
-              tiers: docTiers,
-              targetTiers: docTiers,
-              target: {
-                gradeLevels: gradeList,
-                streams: streamList,
-                userCategories: docTiers
-              },
-              metadata: {
-                uploadedAt: c.metadata?.uploadedAt || c.createdAt || new Date().toISOString(),
-                studentSectionPath: sectionPath,
-                downloadsCount: c.metadata?.downloadsCount ?? (c as any).downloadsCount ?? 0
-              }
-            };
-
-            return (
-              <DocumentManagementCard
-                key={c.id}
-                doc={publicationDoc as any}
-                onEdit={() => handleEditDocument({ ...c, ...publicationDoc } as any)}
-                onDelete={() => requestDeleteCourse(c)}
-              />
-            );
-          })
         )}
       </div>
 
-      {filteredCourses.length > itemsPerPage && (
+      {/* Grille de cartes carrées déplaçables (Drag & Drop 2D) */}
+      {filteredCourses.length === 0 ? (
+        <div className="text-center p-10 bg-slate-50 dark:bg-slate-800/40 rounded-2xl space-y-3 border border-dashed border-slate-300 dark:border-slate-700">
+          <p className="text-slate-500 dark:text-slate-400 font-medium text-xs">
+            Aucun document ne correspond aux filtres sélectionnés.
+          </p>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="px-4 py-2 bg-[#10B981] hover:bg-emerald-600 text-white rounded-xl text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <RotateCcw size={13} />
+              <span>Effacer les filtres</span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          {builtDocs.map((pubDoc, visualIndex) => {
+            const isBeingDragged = activeDrag?.id === pubDoc.id;
+
+            return (
+              <motion.div
+                key={pubDoc.id}
+                layout={!prefersReducedMotion}
+                transition={
+                  prefersReducedMotion
+                    ? { duration: 0 }
+                    : { type: "spring", stiffness: 420, damping: 32, mass: 0.7 }
+                }
+                ref={(el) => {
+                  if (el) {
+                    cardRefs.current.set(pubDoc.id, el);
+                  } else {
+                    cardRefs.current.delete(pubDoc.id);
+                  }
+                }}
+                onPointerDown={(e) => startCardPointerDown(e, pubDoc.id, visualIndex, false)}
+                className={`relative flex flex-col justify-between min-h-[300px] rounded-2xl p-4 text-left transition-shadow select-none ${
+                  isBeingDragged
+                    ? "border-2 border-dashed border-emerald-400/90 dark:border-emerald-500/70 bg-emerald-50/40 dark:bg-emerald-950/20 shadow-none"
+                    : "bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-xs hover:shadow-md hover:border-slate-300 dark:hover:border-slate-700 cursor-grab active:cursor-grabbing"
+                }`}
+              >
+                {isBeingDragged ? (
+                  <div className="flex-1 flex flex-col items-center justify-center gap-1.5 text-emerald-600/80 dark:text-emerald-400/80 pointer-events-none">
+                    <GripVertical size={20} />
+                    <span className="text-[11px] font-bold">Emplacement cible</span>
+                  </div>
+                ) : (
+                  renderCardInner(pubDoc, visualIndex, false)
+                )}
+              </motion.div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Overlay flottant de la carte en cours de déplacement */}
+      {activeDrag && draggedDoc && (
+        <div
+          style={{
+            position: "fixed",
+            left: activeDrag.pointerX - activeDrag.offsetX,
+            top: activeDrag.pointerY - activeDrag.offsetY,
+            width: activeDrag.width,
+            minHeight: activeDrag.height,
+            zIndex: 60,
+            pointerEvents: "none"
+          }}
+          className="flex flex-col justify-between rounded-2xl p-4 bg-white dark:bg-slate-900 border border-emerald-400 shadow-2xl ring-2 ring-emerald-500/60 scale-[1.03] text-left"
+        >
+          {renderCardInner(draggedDoc, activeDrag.currentIndex, true)}
+        </div>
+      )}
+
+      {filteredCourses.length > ITEMS_PER_PAGE && (
         <DynamicPagination
           totalItems={filteredCourses.length}
-          itemsPerPage={itemsPerPage}
+          itemsPerPage={ITEMS_PER_PAGE}
           currentPage={courseHistoryPage}
           onPageChange={setCourseHistoryPage}
         />
@@ -557,9 +1570,7 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
                   <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
                     Confirmer la suppression définitive
                   </h4>
-                  <p className="text-xs text-slate-500">
-                    Cette action est irréversible.
-                  </p>
+                  <p className="text-xs text-slate-500">Cette action est irréversible.</p>
                 </div>
               </div>
               <button
@@ -572,14 +1583,12 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
             </div>
 
             <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300 space-y-1">
-              <p>
-                Voulez-vous vraiment supprimer définitivement le document :
-              </p>
+              <p>Voulez-vous vraiment supprimer définitivement le document :</p>
               <p className="font-bold text-slate-900 dark:text-white truncate">
                 « {docToDelete.title || docToDelete.fileName || "Document"} »
               </p>
               <p className="text-[11px] text-slate-500">
-                Il sera immédiatement retiré de la liste d'administration et de l'espace étudiant.
+                Il sera immédiatement retiré de la liste d&apos;administration et de l&apos;espace étudiant.
               </p>
             </div>
 

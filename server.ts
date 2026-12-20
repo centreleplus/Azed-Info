@@ -1050,7 +1050,29 @@ function getSafeServerTimestamp(item: any): number {
   return 0;
 }
 
+function getValidServerDisplayOrder(doc: any): number | null {
+  const raw = doc?.displayOrder ?? doc?.sortOrder;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw;
+  }
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
 function compareServerFifoAscending(a: any, b: any): number {
+  const displayOrderA = getValidServerDisplayOrder(a);
+  const displayOrderB = getValidServerDisplayOrder(b);
+  if (displayOrderA !== null && displayOrderB !== null) {
+    if (displayOrderA !== displayOrderB) return displayOrderA - displayOrderB;
+  } else if (displayOrderA !== null) {
+    return -1;
+  } else if (displayOrderB !== null) {
+    return 1;
+  }
+
   const timeA = getSafeServerTimestamp(a);
   const timeB = getSafeServerTimestamp(b);
   if (timeA !== timeB) {
@@ -8481,6 +8503,12 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
       targetTiers: explicitAllowed,
       targetAudience: explicitAllowed,
       target: targetData,
+      ...(getValidServerDisplayOrder(doc) !== null
+        ? {
+            displayOrder: getValidServerDisplayOrder(doc) as number,
+            sortOrder: getValidServerDisplayOrder(doc) as number
+          }
+        : {}),
       metadata: {
         uploadedAt: uploadedAtIso,
         studentSectionPath: sectionPath,
@@ -9657,6 +9685,114 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
       res.status(500).json({ success: false, error: err.message });
     }
   });
+
+  // Reorder Documents (Admin) - Persist displayOrder in DB + Realtime WS Broadcast to Students
+  app.patch(
+    ["/api/documents/reorder", "/api/admin/documents/reorder", "/api/admin/gestion-docs/reorder"],
+    (req, res) => {
+      try {
+        db = loadDb();
+        const ctx = resolveStudentContextFromRequest(req, db);
+        if (!ctx.isStaff) {
+          return res.status(403).json({
+            success: false,
+            error: "Accès refusé : seuls les administrateurs peuvent réorganiser les documents."
+          });
+        }
+
+        const rawOrderedItems = Array.isArray(req.body?.orderedItems)
+          ? req.body.orderedItems
+          : Array.isArray(req.body?.orderedIds)
+          ? req.body.orderedIds.map((id: any, idx: number) => ({ id, displayOrder: idx }))
+          : null;
+
+        if (!rawOrderedItems || rawOrderedItems.length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: "Payload invalide : orderedItems doit être un tableau non vide."
+          });
+        }
+
+        if (rawOrderedItems.length > 5000) {
+          return res.status(400).json({
+            success: false,
+            error: "Nombre maximal d'éléments dépassé pour la réorganisation."
+          });
+        }
+
+        const orderMap = new Map<string, number>();
+        for (const entry of rawOrderedItems) {
+          if (!entry || typeof entry !== "object") {
+            return res.status(400).json({
+              success: false,
+              error: "Chaque élément de orderedItems doit être un objet { id, displayOrder }."
+            });
+          }
+          const docId = typeof entry.id === "string" || typeof entry.id === "number"
+            ? String(entry.id).trim()
+            : "";
+          const rawOrder = entry.displayOrder ?? entry.sortOrder;
+          const parsedOrder = typeof rawOrder === "number" ? rawOrder : Number(rawOrder);
+
+          if (!docId || docId.length > 128) {
+            return res.status(400).json({
+              success: false,
+              error: "Identifiant de document invalide dans orderedItems."
+            });
+          }
+          if (!Number.isFinite(parsedOrder) || parsedOrder < 0 || parsedOrder > 1_000_000) {
+            return res.status(400).json({
+              success: false,
+              error: `displayOrder invalide pour le document ${docId}.`
+            });
+          }
+          orderMap.set(docId, Math.floor(parsedOrder));
+        }
+
+        if (orderMap.size === 0) {
+          return res.status(400).json({
+            success: false,
+            error: "Aucun élément valide à réorganiser."
+          });
+        }
+
+        if (!Array.isArray(db.courses)) db.courses = [];
+
+        const appliedItems: Array<{ id: string; displayOrder: number }> = [];
+        for (const course of db.courses) {
+          if (!course) continue;
+          const cId = String(course.id ?? (course as any)._id ?? "").trim();
+          if (cId && orderMap.has(cId)) {
+            const nextOrder = orderMap.get(cId)!;
+            (course as any).displayOrder = nextOrder;
+            (course as any).sortOrder = nextOrder;
+            appliedItems.push({ id: cId, displayOrder: nextOrder });
+          }
+        }
+
+        appliedItems.sort((a, b) => a.displayOrder - b.displayOrder);
+        saveDb(db);
+
+        const updatedAt = new Date().toISOString();
+        broadcastRealtime("DOCUMENTS_REORDERED", {
+          orderedItems: appliedItems,
+          updatedAt
+        });
+
+        return res.json({
+          success: true,
+          updatedCount: appliedItems.length,
+          orderedItems: appliedItems,
+          updatedAt
+        });
+      } catch (err: any) {
+        return res.status(500).json({
+          success: false,
+          error: err?.message || "Erreur lors de la sauvegarde de l'ordre des documents."
+        });
+      }
+    }
+  );
 
   // Extract a quiz from text/PDF using Gemini AI
   app.post("/api/quizzes/extract", async (req, res) => {

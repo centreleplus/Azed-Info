@@ -444,10 +444,34 @@ function getSafeChronologicalTimestamp(item: any): number {
   return 0;
 }
 
+function getValidDisplayOrder(doc: any): number | null {
+  const raw = doc?.displayOrder ?? doc?.sortOrder;
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw;
+  }
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
 /**
- * Algorithme de Tri FIFO Strict (First In, First Out) sans jamais produire de NaN
+ * Algorithme de Tri hybride : priorité à displayOrder (ordre défini par l'admin),
+ * puis fallback FIFO chronologique strict (First In, First Out) sans jamais produire de NaN.
  */
 export function compareFifoAscending(a: any, b: any): number {
+  const displayOrderA = getValidDisplayOrder(a);
+  const displayOrderB = getValidDisplayOrder(b);
+
+  if (displayOrderA !== null && displayOrderB !== null) {
+    if (displayOrderA !== displayOrderB) return displayOrderA - displayOrderB;
+  } else if (displayOrderA !== null) {
+    return -1;
+  } else if (displayOrderB !== null) {
+    return 1;
+  }
+
   const timeA = getSafeChronologicalTimestamp(a);
   const timeB = getSafeChronologicalTimestamp(b);
 

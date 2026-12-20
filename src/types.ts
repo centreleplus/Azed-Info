@@ -424,6 +424,8 @@ export interface CourseItem {
   trimestre?: string;
   metadata?: DocumentMetadata;
   createdAt?: string;
+  displayOrder?: number;
+  sortOrder?: number;
 }
 
 export type Document = CourseItem;
