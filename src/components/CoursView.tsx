@@ -8,6 +8,7 @@ import { useSettings } from "./SettingsContext";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments, getGlobalCustomChapters } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeString, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
 import { UserContext, getActiveUserSynced } from "./AuthContext";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 export { filterDocuments, compareFifoAscending };
 import { useRealtimeSync } from "../lib/useRealtimeSync";
@@ -513,9 +514,8 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
 
       {/* COURSES LIST DISPLAY MATRIX */}
       {loading ? (
-        <div className="text-center py-16 space-y-3">
-          <div className="inline-block w-8 h-8 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-xs text-slate-500 font-medium">Chargement des cours et documents...</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full py-2">
+          <ShimmerSkeleton count={6} variant="card" />
         </div>
       ) : error ? (
         <div className="border border-dashed border-rose-200 rounded-2xl p-10 text-center bg-rose-50/50 space-y-3">

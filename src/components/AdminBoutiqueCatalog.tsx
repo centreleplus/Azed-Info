@@ -5,6 +5,7 @@ import {
   AlertCircle, CheckCircle, Search, Layers, Zap, ExternalLink
 } from 'lucide-react';
 import { BoutiqueCardEditor } from './BoutiqueCardEditor';
+import ShimmerSkeleton from './ui/ShimmerSkeleton';
 
 export interface StoreItem {
   id: string;
@@ -404,9 +405,8 @@ export const AdminBoutiqueCatalog: React.FC<AdminBoutiqueCatalogProps> = ({ onSu
 
       {/* État de chargement */}
       {isLoading ? (
-        <div className="py-20 text-center bg-white rounded-3xl border border-slate-200">
-          <div className="w-8 h-8 border-3 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto mb-3"></div>
-          <p className="text-xs font-bold text-slate-500">Chargement des cartes du catalogue boutique...</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 w-full py-2">
+          <ShimmerSkeleton count={3} variant="card" />
         </div>
       ) : filteredProducts.length === 0 ? (
         <div className="text-center py-16 bg-white border-2 border-dashed border-slate-200 rounded-3xl p-6">

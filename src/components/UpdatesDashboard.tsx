@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 import { 
   RefreshCw, 
   Palette, 
@@ -973,14 +974,7 @@ export default function UpdatesDashboard({ onConfigSaved }: UpdatesDashboardProp
   };
 
   if (isLoading) {
-    return (
-      <div className="flex flex-col items-center justify-center py-24 space-y-4 bg-white rounded-2xl border border-slate-100">
-        <Loader2 className="w-10 h-10 text-blue-600 animate-spin" />
-        <p className="text-xs font-bold text-slate-500 uppercase tracking-widest animate-pulse">
-          Initialisation du Moteur CMS No-Code...
-        </p>
-      </div>
-    );
+    return <ShimmerSkeleton variant="panel" />;
   }
 
   const currentBlocks = targetInterface === "landing" 

@@ -12,6 +12,7 @@ import { BADGE_COLORS } from '../constants/packages';
 import { resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments } from '../utils/documentAccess';
 import { filterDocuments, compareFifoAscending, normalize, normalizeString } from '../utils/documentFilter';
 import { getActiveUserSynced } from './AuthContext';
+import ShimmerSkeleton from './ui/ShimmerSkeleton';
 
 export { filterDocuments, compareFifoAscending, normalize, normalizeString };
 
@@ -397,8 +398,10 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
 
   if (loading) {
     return (
-      <div className="p-8 text-center text-slate-500 font-bold bg-white rounded-2xl border border-slate-200">
-        Chargement de vos documents...
+      <div className="space-y-4 pt-4 border-t border-slate-200">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 w-full py-2">
+          <ShimmerSkeleton count={3} variant="card" />
+        </div>
       </div>
     );
   }

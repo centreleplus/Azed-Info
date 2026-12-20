@@ -4,6 +4,7 @@ import { Check, Zap, ShoppingCart, ArrowRight, ShieldCheck, Sparkles } from 'luc
 import { StoreProduct } from '../data/storeSeedData';
 import { UserContext } from './AuthContext';
 import { check20PercentDiscountEligibility, SPECIAL_DISCOUNT_20_BADGE } from '../utils/pricingDiscount';
+import ShimmerSkeleton from './ui/ShimmerSkeleton';
 
 export interface StudentStoreViewProps {
   onSelectProduct?: (product: StoreProduct) => void;
@@ -83,8 +84,10 @@ export const StudentStoreView: React.FC<StudentStoreViewProps> = ({ onSelectProd
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[300px]">
-        <div className="w-8 h-8 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin"></div>
+      <div className="w-full max-w-7xl mx-auto px-4 py-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 w-full py-4">
+          <ShimmerSkeleton count={4} variant="card" />
+        </div>
       </div>
     );
   }

@@ -5,6 +5,7 @@ import { ExerciseItem } from "./ExerciceDetailModal";
 import BackButton from "./BackButton";
 import { isDocumentAllowedForStudent, getStudentActiveTier } from "../utils/documentAccess";
 import { hasAccess, normalizeBadgeName } from "../config/badges";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 export interface StudentViewerProps {
   exercise?: ExerciseItem | null;
@@ -327,10 +328,7 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
       {/* Main Container - Natural Page Scroll without Height Restrictions */}
       <main className="w-full max-w-5xl mx-auto">
         {loading ? (
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-xs p-12 text-center text-slate-500 space-y-3">
-            <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-sm font-semibold">Chargement du document...</p>
-          </div>
+          <ShimmerSkeleton variant="viewer" />
         ) : !isAllowed ? (
           /* ACCÈS RESTREINT - UPGRADE PROMPT BANNER & DIRECT URL PROTECTION */
           <div className="bg-white border-2 border-amber-300 rounded-3xl shadow-xl overflow-hidden p-8 sm:p-12 text-center max-w-2xl mx-auto my-6 space-y-6">

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { canAccessQuiz, normalizeBadge } from '../constants/badges';
 import { AccessDeniedModal } from './AccessDeniedModal';
 import { Lock, Play } from 'lucide-react';
+import ShimmerSkeleton from './ui/ShimmerSkeleton';
 
 export const QcmStudentDashboard = ({ currentUser, onSelectQuiz }: { currentUser: any; onSelectQuiz?: (quiz: any) => void }) => {
   // Sélection par défaut du 1er Trimestre sans option "Tous les trimestres"
@@ -105,7 +106,9 @@ export const QcmStudentDashboard = ({ currentUser, onSelectQuiz }: { currentUser
 
       {/* Grille des Quiz */}
       {isLoading ? (
-        <div className="p-8 text-center text-slate-400 font-semibold">Chargement des quiz interactifs...</div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full py-2">
+          <ShimmerSkeleton count={3} variant="card" />
+        </div>
       ) : quizzes.length === 0 ? (
         <div className="p-8 text-center text-slate-400 font-semibold">Aucun quiz disponible pour ce trimestre.</div>
       ) : (

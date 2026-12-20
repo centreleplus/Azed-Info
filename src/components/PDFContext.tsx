@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from "react";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 import { 
   FileText, 
   X, 
@@ -286,9 +287,7 @@ function PDFPageRenderer({ pdfDoc, pageNum, scale }: PDFPageRendererProps) {
         Page {pageNum}
       </div>
       {loading && (
-        <div className="absolute inset-0 flex items-center justify-center bg-gray-50/50">
-          <div className="w-8 h-8 border-2 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
-        </div>
+        <div className="absolute inset-0 shimmer-block" aria-hidden="true" />
       )}
       <canvas 
         ref={canvasRef} 
@@ -680,10 +679,8 @@ function InteractivePDFViewerModalContent() {
             className="flex-1 overflow-auto p-6 flex flex-col items-center bg-gray-100 relative scroll-smooth"
           >
             {loading ? (
-              <div className="m-auto text-center py-12">
-                <div className="w-12 h-12 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-                <p className="text-sm font-bold text-gray-700">Chargement sécurisé et rendu de l'espace de cours...</p>
-                <p className="text-xs text-gray-400 mt-1">Préparation du moteur natif PDF.js</p>
+              <div className="w-full max-w-3xl mx-auto py-4">
+                <ShimmerSkeleton variant="viewer" />
               </div>
             ) : error ? (
               <div className="m-auto max-w-md bg-red-500/10 border border-red-500/30 p-6 rounded-2xl text-center">

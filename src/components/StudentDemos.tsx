@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useRealtimeSync } from '../lib/useRealtimeSync';
 import BackButton from './BackButton';
+import ShimmerSkeleton from './ui/ShimmerSkeleton';
 
 export interface DemoVideoItem {
   id: string;
@@ -535,11 +536,8 @@ export const StudentDemos: React.FC<StudentDemosProps> = ({
 
       {/* 3. GRILLE RESPONSIVE DES VIDÉOS YOUTUBE (grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6) */}
       {loading ? (
-        <div className="bg-white dark:bg-slate-900 rounded-3xl p-16 text-center border border-slate-200/90 dark:border-slate-800 space-y-3">
-          <div className="w-8 h-8 border-3 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
-            Chargement des extraits vidéo...
-          </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full py-2">
+          <ShimmerSkeleton count={6} variant="video" />
         </div>
       ) : filteredVideos.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 rounded-3xl p-12 sm:p-16 text-center border border-slate-200/90 dark:border-slate-800 space-y-4 shadow-xs">

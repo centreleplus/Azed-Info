@@ -11,6 +11,7 @@ import { ZED_BADGE_SYNC_EVENT, ZED_USER_DATA_SYNCED_EVENT } from "../services/Us
 import { ZED_BADGE_EVENT } from "./AuthContext";
 import { StudentBadgeView } from "./StudentBadgeView";
 import { normalizeBadge } from "../constants/badges";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 interface ProfileViewProps {
   currentUser: UserType;
@@ -526,8 +527,8 @@ export default function ProfileView({
               </div>
               
               {isLoadingQuizHistory ? (
-                <div className="py-6 text-center text-xs text-gray-400">
-                  Chargement de vos statistiques...
+                <div className="space-y-2.5 py-2">
+                  <ShimmerSkeleton count={3} variant="compact" />
                 </div>
               ) : quizHistory && quizHistory.length > 0 ? (
                 <div className="space-y-3 max-h-[400px] overflow-y-auto pr-1">

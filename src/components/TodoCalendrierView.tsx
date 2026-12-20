@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 import { 
   CheckSquare, 
   Square, 
@@ -574,8 +575,8 @@ export default function TodoCalendrierView({ userId, userRole }: TodoCalendrierV
 
               <div className="mt-4 space-y-3 max-h-[440px] overflow-y-auto pr-1">
                 {loadingTodos ? (
-                  <div className="text-center py-10 text-gray-400 text-xs font-semibold">
-                    Chargement des devoirs...
+                  <div className="space-y-3 py-2">
+                    <ShimmerSkeleton count={3} variant="compact" />
                   </div>
                 ) : todoEvents.length === 0 ? (
                   <div className="text-center py-12 border border-dashed border-slate-100 rounded-xl bg-slate-50/20">

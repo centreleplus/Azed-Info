@@ -21,6 +21,7 @@ import { DocumentManagementCard } from './DocumentManagementCard';
 import { UploadDocumentModal } from './UploadDocumentModal';
 import { DynamicPagination } from './DynamicPagination';
 import { BulkAccessHeaderButton } from './BulkAccessHeaderButton';
+import ShimmerSkeleton from './ui/ShimmerSkeleton';
 
 export const AdminDocumentManager: React.FC = () => {
   const [documents, setDocuments] = useState<PublicationDocument[]>([]);
@@ -326,10 +327,13 @@ export const AdminDocumentManager: React.FC = () => {
 
       {/* Main Content Area: Cards View or Table View */}
       {loading ? (
-        <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-3">
-          <RefreshCw size={24} className="animate-spin text-blue-600 mx-auto" />
-          <p className="text-xs text-slate-500 font-medium">Chargement des documents du programme...</p>
-        </div>
+        viewMode === 'table' ? (
+          <ShimmerSkeleton count={5} variant="table" />
+        ) : (
+          <div className="space-y-4 w-full">
+            <ShimmerSkeleton count={4} variant="row" />
+          </div>
+        )
       ) : filteredDocuments.length === 0 ? (
         <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-3">
           <p className="text-xs text-slate-400 font-medium">Aucun document trouvé pour les filtres sélectionnés.</p>

@@ -24,6 +24,7 @@ import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, han
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
 import { getMediaType } from "../lib/buttonUtils";
 import { getActiveUserSynced } from "./AuthContext";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 export { filterDocuments, compareFifoAscending };
 import { useRealtimeSync } from "../lib/useRealtimeSync";
@@ -523,9 +524,8 @@ export default function CorrectionView({
 
       {/* Loading state or listing */}
       {loading ? (
-        <div className="text-center py-12 space-y-3">
-          <div className="inline-block w-8 h-8 border-4 border-[#2563EB] border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-xs text-gray-500 font-medium">Chargement des exercices corrigés...</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 w-full py-2">
+          <ShimmerSkeleton count={6} variant="card" />
         </div>
       ) : error ? (
         <div className="text-center p-12 border border-dashed border-rose-200 rounded-3xl bg-rose-50/50 space-y-3">

@@ -21,6 +21,7 @@ import {
   CalendarDays,
   FileText
 } from "lucide-react";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 interface ScheduleEvent {
   id: string;
@@ -398,10 +399,7 @@ export default function CalendrierAnnuelView({ isPremiumUser, userId, userRole, 
       </div>
 
       {loading ? (
-        <div className="flex flex-col items-center justify-center py-20 bg-white dark:bg-slate-800 rounded-2xl border border-gray-150 dark:border-slate-700">
-          <div className="animate-spin rounded-full h-10 w-10 border-b-2 border-blue-500 mb-4" />
-          <p className="text-gray-500 dark:text-gray-400 text-xs font-bold uppercase tracking-wider">Chargement des agendas scolaires...</p>
-        </div>
+        <ShimmerSkeleton count={6} variant="calendar" />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           

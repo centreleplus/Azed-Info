@@ -1,4 +1,5 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useCallback } from 'react';
+import { ArrowLeft } from 'lucide-react';
 
 export interface ChaptersTabsBarProps {
   availableChapters: string[];
@@ -18,32 +19,34 @@ export const ChaptersTabsBar: React.FC<ChaptersTabsBarProps> = ({
   getChapterCount,
 }) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const [showScrollHint, setShowScrollHint] = useState<boolean>(true);
+  const [canScrollLeft, setCanScrollLeft] = useState<boolean>(false);
+  const [canScrollRight, setCanScrollRight] = useState<boolean>(false);
 
-  // Fonction pour faire défiler automatiquement d'un cran vers la droite au clic sur la flèche rouge
+  // Fonction pour faire défiler vers la gauche au clic sur la flèche verte
+  const scrollLeft = () => {
+    scrollContainerRef.current?.scrollBy({ left: -260, behavior: 'smooth' });
+  };
+
+  // Fonction pour faire défiler vers la droite au clic sur la flèche rouge
   const scrollRight = () => {
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollBy({ left: 240, behavior: 'smooth' });
-    }
+    scrollContainerRef.current?.scrollBy({ left: 260, behavior: 'smooth' });
   };
 
-  const checkScrollState = () => {
-    if (scrollContainerRef.current) {
-      const { scrollLeft, clientWidth, scrollWidth } = scrollContainerRef.current;
-      // Masquer la flèche si on arrive tout à fait à droite ou si le contenu ne dépasse pas
-      const isAtEnd = scrollLeft + clientWidth >= scrollWidth - 10;
-      const isScrollable = scrollWidth > clientWidth + 5;
-      const nextHint = isScrollable && !isAtEnd;
-      setShowScrollHint(prev => (prev === nextHint ? prev : nextHint));
-    }
-  };
+  const checkScrollState = useCallback(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const nextLeft = container.scrollLeft > 4;
+    const nextRight = container.scrollLeft + container.clientWidth < container.scrollWidth - 4;
+    setCanScrollLeft(prev => (prev === nextLeft ? prev : nextLeft));
+    setCanScrollRight(prev => (prev === nextRight ? prev : nextRight));
+  }, []);
 
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
-    const target = e.currentTarget;
-    const isAtEnd = target.scrollLeft + target.clientWidth >= target.scrollWidth - 10;
-    const isScrollable = target.scrollWidth > target.clientWidth + 5;
-    const nextHint = isScrollable && !isAtEnd;
-    setShowScrollHint(prev => (prev === nextHint ? prev : nextHint));
+    const container = e.currentTarget;
+    const nextLeft = container.scrollLeft > 4;
+    const nextRight = container.scrollLeft + container.clientWidth < container.scrollWidth - 4;
+    setCanScrollLeft(prev => (prev === nextLeft ? prev : nextLeft));
+    setCanScrollRight(prev => (prev === nextRight ? prev : nextRight));
   };
 
   const normalizeChapterKey = (val: string): string => {
@@ -112,14 +115,14 @@ export const ChaptersTabsBar: React.FC<ChaptersTabsBarProps> = ({
     if (scrollContainerRef.current) {
       observer.observe(scrollContainerRef.current);
     }
-    
+
     // Petit délai pour mesurer le DOM après rendu
     const timer = setTimeout(checkScrollState, 150);
     return () => {
       observer.disconnect();
       clearTimeout(timer);
     };
-  }, [chaptersWithCounts.length, itemsList.length]);
+  }, [chaptersWithCounts.length, itemsList.length, checkScrollState]);
 
   if (chaptersWithCounts.length === 0) {
     return null;
@@ -127,6 +130,21 @@ export const ChaptersTabsBar: React.FC<ChaptersTabsBarProps> = ({
 
   return (
     <div className="relative flex items-center mb-6 border-b border-gray-100">
+      {/* Flèche Verte Circulaire de Défilement Gauche + fondu de lisibilité */}
+      {canScrollLeft && (
+        <div className="pointer-events-none absolute left-0 top-0 bottom-0 z-10 flex items-center pr-6 bg-gradient-to-r from-white via-white/90 to-transparent dark:from-slate-900 dark:via-slate-900/90">
+          <button
+            onClick={scrollLeft}
+            type="button"
+            aria-label="Chapitres précédents"
+            title="Chapitres précédents"
+            className="pointer-events-auto w-9 h-9 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full shadow-md flex items-center justify-center transition-all active:scale-95 cursor-pointer"
+          >
+            <ArrowLeft className="w-4 h-4 stroke-[2.5]" />
+          </button>
+        </div>
+      )}
+
       {/* Conteneur défilant des onglets */}
       <div
         ref={scrollContainerRef}
@@ -160,7 +178,7 @@ export const ChaptersTabsBar: React.FC<ChaptersTabsBarProps> = ({
       </div>
 
       {/* Bouton Indicateur Rouge de Défilement (>> ou >) */}
-      {showScrollHint && (
+      {canScrollRight && (
         <button
           onClick={scrollRight}
           type="button"

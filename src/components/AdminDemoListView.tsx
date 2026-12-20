@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { DemoItem } from '../types/demo';
 import { motion, AnimatePresence } from 'motion/react';
+import ShimmerSkeleton from './ui/ShimmerSkeleton';
 
 interface AdminDemoListViewProps {
   demos: DemoItem[];
@@ -85,9 +86,8 @@ export const AdminDemoListView: React.FC<AdminDemoListViewProps> = ({
 
       {/* DEMO LIST GRID */}
       {loading ? (
-        <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 space-y-3">
-          <div className="w-8 h-8 border-3 border-purple-600 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs font-bold text-slate-500">Chargement des vidéos démo...</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 w-full py-2">
+          <ShimmerSkeleton count={3} variant="video" />
         </div>
       ) : demos.length === 0 ? (
         <div className="p-12 text-center bg-white rounded-3xl border border-slate-200 space-y-4">

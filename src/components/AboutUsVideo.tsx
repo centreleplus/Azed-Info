@@ -44,8 +44,13 @@ export const AboutUsVideoPlayer: React.FC<{ initialUrl?: string }> = ({ initialU
 
   if (loading) {
     return (
-      <div className="w-full aspect-video rounded-3xl bg-slate-900 animate-pulse flex items-center justify-center text-slate-500 text-xs">
-        Chargement du lecteur vidéo...
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="Chargement du lecteur vidéo"
+        className="w-full aspect-video rounded-3xl shimmer-block border border-slate-200"
+      >
+        <span className="sr-only">Chargement du lecteur vidéo...</span>
       </div>
     );
   }

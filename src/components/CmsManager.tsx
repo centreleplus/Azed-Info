@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { AdvancedColorPicker } from "./AdvancedColorPicker";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 import { 
   Sliders, 
   Palette, 
@@ -303,14 +304,7 @@ export default function CmsManager({ onSaved }: CmsManagerProps) {
   };
 
   if (loading) {
-    return (
-      <div className="flex flex-col items-center justify-center py-24 space-y-4 bg-white rounded-2xl border border-slate-100">
-        <Loader2 className="w-10 h-10 text-emerald-500 animate-spin" />
-        <p className="text-xs font-bold text-slate-500 uppercase tracking-widest animate-pulse">
-          Chargement du Studio Visual CMS...
-        </p>
-      </div>
-    );
+    return <ShimmerSkeleton variant="panel" />;
   }
 
   const currentGroup = targetTab === "landing" 

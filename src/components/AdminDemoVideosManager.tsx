@@ -4,6 +4,7 @@ import {
   ArrowUp, ArrowDown, CheckCircle, AlertTriangle, X, Play, 
   Sparkles, ExternalLink, Globe, Layers, Radio
 } from 'lucide-react';
+import ShimmerSkeleton from './ui/ShimmerSkeleton';
 export interface DemoVideo {
   id: string;
   order: number;
@@ -430,9 +431,8 @@ export const AdminDemoVideosManager: React.FC<AdminDemoVideosManagerProps> = ({ 
 
       {/* LISTE DES VIDÉOS DÉMO AVEC TABLEAU / CARTES INTERACTIVES */}
       {loading ? (
-        <div className="p-12 text-center bg-white rounded-3xl border border-slate-200/90 space-y-3">
-          <div className="w-8 h-8 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs font-bold text-slate-500">Chargement des vidéos démo depuis la base de données...</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 w-full py-2">
+          <ShimmerSkeleton count={3} variant="video" />
         </div>
       ) : demoList.length === 0 ? (
         <div className="p-12 text-center bg-white rounded-3xl border border-slate-200/90 space-y-4">

@@ -25,6 +25,7 @@ import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, han
 import { filterDocuments, compareFifoAscending, normalize, normalizePeriodKey, formatPeriodDisplayLabel } from "../utils/documentFilter";
 import { UserContext, getActiveUserSynced } from "./AuthContext";
 import { useRealtimeSync } from "../lib/useRealtimeSync";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 export interface DevoirItem extends ExerciseItem {
   id: string;
@@ -640,9 +641,8 @@ export default function DevoirsView({
       />
 
       {loading ? (
-        <div className="text-center py-12 space-y-3">
-          <div className="inline-block w-8 h-8 border-4 border-amber-500 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-xs text-gray-500 font-medium">Chargement des devoirs et exercices...</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 w-full py-2">
+          <ShimmerSkeleton count={4} variant="card" />
         </div>
       ) : devoirsFilteredByChapter.length === 0 ? (
         <div className="text-center p-12 border border-dashed border-gray-200 rounded-3xl bg-slate-50/50 space-y-3">

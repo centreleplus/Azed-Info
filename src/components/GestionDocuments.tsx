@@ -23,6 +23,7 @@ import { UploadDocumentModal } from './UploadDocumentModal';
 import { EditDocumentModal } from './EditDocumentModal';
 import { DynamicPagination } from './DynamicPagination';
 import { BulkAccessHeaderButton } from './BulkAccessHeaderButton';
+import ShimmerSkeleton from './ui/ShimmerSkeleton';
 import { normalizePackName } from '../constants/packages';
 import {
   getFileAccessUrl,
@@ -598,9 +599,8 @@ export const GestionDocuments: React.FC<GestionDocumentsProps> = ({
       {/* Cards List */}
       <div className="space-y-4">
         {loading ? (
-          <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center space-y-3">
-            <RefreshCw size={24} className="animate-spin text-blue-600 mx-auto" />
-            <p className="text-xs text-slate-500 font-medium">Chargement des documents du programme...</p>
+          <div className="space-y-4 w-full">
+            <ShimmerSkeleton count={4} variant="row" />
           </div>
         ) : filteredDocuments.length === 0 ? (
           <div className="bg-white p-12 rounded-2xl border border-dashed border-slate-300 text-center space-y-3">

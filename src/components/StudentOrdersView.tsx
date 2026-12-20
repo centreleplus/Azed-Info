@@ -17,6 +17,7 @@ import {
   Layers
 } from "lucide-react";
 import { Order } from "../types";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 export interface ConsolidatedOrder {
   id: string;
@@ -411,10 +412,7 @@ export default function StudentOrdersView({ userId }: StudentOrdersViewProps) {
 
       {/* Orders Table / List */}
       {loading ? (
-        <div className="py-12 text-center bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800">
-          <RefreshCw size={24} className="animate-spin text-emerald-600 mx-auto mb-2" />
-          <p className="text-xs text-gray-500 dark:text-gray-400">Chargement de vos commandes...</p>
-        </div>
+        <ShimmerSkeleton count={4} variant="table" />
       ) : filteredOrders.length === 0 ? (
         <div className="p-10 text-center bg-white dark:bg-gray-900 rounded-2xl border border-dashed border-gray-200 dark:border-gray-800">
           <FileText size={32} className="text-gray-300 dark:text-gray-600 mx-auto mb-3" />

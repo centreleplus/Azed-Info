@@ -4,6 +4,7 @@ import { ExerciseItem } from "./ExerciceDetailModal";
 import BackButton from "./BackButton";
 import { isDocumentAllowedForStudent, getStudentActiveTier } from "../utils/documentAccess";
 import { normalizeBadgeName } from "../config/badges";
+import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 interface PythonViewerPageProps {
   exercise?: ExerciseItem | null;
@@ -283,10 +284,7 @@ if __name__ == "__main__":
       {/* Main Content Area - Full Page Natural Scroll */}
       <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto">
         {loading ? (
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-xs p-12 text-center text-slate-500 space-y-3">
-            <div className="w-8 h-8 border-3 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-sm font-semibold">Chargement du code source Python...</p>
-          </div>
+          <ShimmerSkeleton variant="viewer" />
         ) : !isAllowed ? (
           /* ACCÈS RESTREINT - UPGRADE PROMPT BANNER & DIRECT URL PROTECTION */
           <div className="bg-white border-2 border-amber-300 rounded-3xl shadow-xl overflow-hidden p-8 sm:p-12 text-center max-w-2xl mx-auto my-6 space-y-6">

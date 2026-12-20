@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import ShimmerSkeleton from './ui/ShimmerSkeleton';
 
 export const GlobalCalendarView: React.FC = () => {
   // 🟢 RÈGLE STRICTE : Tableau initial VIDE. Aucune donnée fictive par défaut.
@@ -28,7 +29,13 @@ export const GlobalCalendarView: React.FC = () => {
     fetchCalendarEvents();
   }, []);
 
-  if (loading) return <div className="p-4 text-center text-slate-400">Chargement du calendrier...</div>;
+  if (loading) {
+    return (
+      <div className="calendar-container bg-white p-6 rounded-3xl border border-slate-200 shadow-sm space-y-3">
+        <ShimmerSkeleton count={3} variant="compact" />
+      </div>
+    );
+  }
 
   return (
     <div className="calendar-container bg-white p-6 rounded-3xl border border-slate-200 shadow-sm text-left">
