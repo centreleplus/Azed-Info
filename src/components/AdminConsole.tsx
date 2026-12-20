@@ -107,6 +107,7 @@ import { AdminReportingView } from "./AdminReportingView";
 import { AdminStats } from "./admin/AdminStats";
 import { AdminUsers } from "./admin/AdminUsers";
 import { AdminDocs } from "./admin/AdminDocs";
+import { MultiSelectCheckboxFilter } from "./admin/MultiSelectCheckboxFilter";
 import { BrandingForm } from "./admin/AdminBrandingForm";
 import { MediaIconsManager } from "./MediaIconsManager";
 import AdminProfileSecurityView from "./AdminProfileSecurityView";
@@ -474,12 +475,12 @@ export default function AdminConsole({
   const [todoSearch, setTodoSearch] = useState("");
   const [isSubmittingTodo, setIsSubmittingTodo] = useState(false);
   const [eventsSearchQuery, setEventsSearchQuery] = useState("");
-  const [eventsFilterSection, setEventsFilterSection] = useState("Tous");
-  const [eventsFilterType, setEventsFilterType] = useState("all");
+  const [eventsFilterSection, setEventsFilterSection] = useState<string[]>([]);
+  const [eventsFilterType, setEventsFilterType] = useState<string[]>([]);
   const [copiedEventId, setCopiedEventId] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [auditSearch, setAuditSearch] = useState("");
-  const [auditAgentFilter, setAuditAgentFilter] = useState("all");
+  const [auditAgentFilter, setAuditAgentFilter] = useState<string[]>([]);
   const [commissions, setCommissions] = useState<Commission[]>([]);
   const [withdrawals, setWithdrawals] = useState<CommissionWithdrawal[]>([]);
   const [withdrawalToConfirm, setWithdrawalToConfirm] = useState<CommissionWithdrawal | null>(null);
@@ -674,8 +675,8 @@ export default function AdminConsole({
   const [previewAnswers, setPreviewAnswers] = useState<{ [qIdx: number]: number }>({});
   const [previewChecked, setPreviewChecked] = useState<{ [qIdx: number]: boolean }>({});
   const [quizSearchQuery, setQuizSearchQuery] = useState("");
-  const [quizGradeFilter, setQuizGradeFilter] = useState("Tous");
-  const [quizChapterFilter, setQuizChapterFilter] = useState("Tous");
+  const [quizGradeFilter, setQuizGradeFilter] = useState<string[]>([]);
+  const [quizChapterFilter, setQuizChapterFilter] = useState<string[]>([]);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [itemsPerPage, setItemsPerPage] = useState<number>(5);
 
@@ -5552,45 +5553,96 @@ export default function AdminConsole({
               </div>
             </div>
 
-            {/* Filter & Search Bar */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pb-2">
-              <input
-                type="text"
-                placeholder="🔍 Rechercher par titre de quiz..."
-                value={quizSearchQuery}
-                onChange={(e) => setQuizSearchQuery(e.target.value)}
-                className="px-3.5 py-2 border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none bg-slate-50/50"
-              />
-              <select
-                value={quizGradeFilter}
-                onChange={(e) => setQuizGradeFilter(e.target.value)}
-                className="px-3.5 py-2 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 bg-slate-50/50 focus:ring-2 focus:ring-emerald-500/20 outline-none cursor-pointer"
-              >
-                <option value="Tous les Niveaux">Tous les Niveaux</option>
-                <option value="1ère">1ère</option>
-                <option value="2ème">2ème</option>
-                <option value="3ème">3ème</option>
-                <option value="4ème">4ème</option>
-              </select>
-              <select
-                value={quizChapterFilter}
-                onChange={(e) => setQuizChapterFilter(e.target.value)}
-                className="px-3.5 py-2 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 bg-slate-50/50 focus:ring-2 focus:ring-emerald-500/20 outline-none cursor-pointer"
-              >
-                <option value="Tous">Tous les Chapitres</option>
-                {Array.from(new Set(quizzes.map(q => String(q.chapterTitle || q.chapter || '').trim()).filter(Boolean))).map((chap, idx) => (
-                  <option key={idx} value={chap}>{chap}</option>
-                ))}
-              </select>
+            {/* Filter & Search Bar (Multi-Select Checkboxes) */}
+            <div className="bg-slate-50/70 p-3.5 rounded-xl border border-slate-200/80 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div className="space-y-1">
+                  <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500 uppercase tracking-wide !leading-tight">
+                    <Search size={11} />
+                    <span>Recherche par titre</span>
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Rechercher par titre de quiz..."
+                    value={quizSearchQuery}
+                    onChange={(e) => setQuizSearchQuery(e.target.value)}
+                    className="w-full h-9 px-3 border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 outline-none bg-white"
+                  />
+                </div>
+                <MultiSelectCheckboxFilter
+                  id="admin-quiz-filter-grade"
+                  label="Niveau Scolaire"
+                  placeholder="Tous les niveaux"
+                  options={["1ère", "2ème", "3ème", "4ème"].map((g) => ({
+                    value: g,
+                    label: g,
+                    count: quizzes.filter((q) => q.grade === g || (q.grade && q.grade.includes(g))).length
+                  }))}
+                  selectedValues={quizGradeFilter}
+                  onChange={setQuizGradeFilter}
+                />
+                <MultiSelectCheckboxFilter
+                  id="admin-quiz-filter-chapter"
+                  label="Chapitre"
+                  placeholder="Tous les chapitres"
+                  options={Array.from(new Set(quizzes.map((q) => String(q.chapterTitle || q.chapter || "").trim()).filter(Boolean))).map((chap) => ({
+                    value: chap,
+                    label: chap,
+                    count: quizzes.filter((q) => String(q.chapterTitle || q.chapter || "").trim() === chap).length
+                  }))}
+                  selectedValues={quizChapterFilter}
+                  onChange={setQuizChapterFilter}
+                />
+              </div>
+              {(quizSearchQuery.trim() || quizGradeFilter.length > 0 || quizChapterFilter.length > 0) && (
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/70 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-bold text-slate-500">Filtres actifs :</span>
+                    {quizGradeFilter.map((g) => (
+                      <button
+                        key={`qg-${g}`}
+                        type="button"
+                        onClick={() => setQuizGradeFilter((prev) => prev.filter((v) => v !== g))}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10.5px] font-semibold cursor-pointer"
+                      >
+                        <span>{g}</span>
+                        <X size={10} />
+                      </button>
+                    ))}
+                    {quizChapterFilter.map((ch) => (
+                      <button
+                        key={`qc-${ch}`}
+                        type="button"
+                        onClick={() => setQuizChapterFilter((prev) => prev.filter((v) => v !== ch))}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10.5px] font-semibold cursor-pointer"
+                      >
+                        <span>{ch}</span>
+                        <X size={10} />
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuizSearchQuery("");
+                      setQuizGradeFilter([]);
+                      setQuizChapterFilter([]);
+                    }}
+                    className="text-rose-600 hover:text-rose-700 font-bold text-[11px] cursor-pointer"
+                  >
+                    Effacer les filtres
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Quizzes List Table / Cards */}
             {(() => {
               const filteredQuizzes = quizzes.filter((q) => {
                 const matchesQuery = !quizSearchQuery || (q.title || "").toLowerCase().includes(quizSearchQuery.toLowerCase());
-                const matchesGrade = quizGradeFilter === "Tous" || quizGradeFilter === "Tous les Niveaux" || q.grade === quizGradeFilter || (q.grade && q.grade.includes(quizGradeFilter));
-                const qChap = q.chapterTitle || q.chapter || "";
-                const matchesChapter = quizChapterFilter === "Tous" || quizChapterFilter === "Tous les Chapitres" || qChap === quizChapterFilter;
+                const matchesGrade = quizGradeFilter.length === 0 || quizGradeFilter.some((g) => q.grade === g || (q.grade && q.grade.includes(g)));
+                const qChap = String(q.chapterTitle || q.chapter || "").trim();
+                const matchesChapter = quizChapterFilter.length === 0 || quizChapterFilter.includes(qChap);
                 return matchesQuery && matchesGrade && matchesChapter;
               });
 
@@ -7222,15 +7274,16 @@ export default function AdminConsole({
                 if (!matchesSearch) return false;
               }
 
-              if (eventsFilterSection !== "Tous" && section !== "Tous" && section !== eventsFilterSection) {
+              if (eventsFilterSection.length > 0 && section !== "Tous" && !eventsFilterSection.includes(section)) {
                 return false;
               }
 
-              if (eventsFilterType !== "all") {
-                if (eventsFilterType === "live" && rawType !== "live" && rawType !== "live_session") return false;
-                if (eventsFilterType === "homework" && rawType !== "homework") return false;
-                if (eventsFilterType === "exam" && rawType !== "exam") return false;
-                if (eventsFilterType === "event" && rawType !== "event") return false;
+              if (eventsFilterType.length > 0) {
+                const matchesType = eventsFilterType.some((t) => {
+                  if (t === "live") return rawType === "live" || rawType === "live_session";
+                  return rawType === t;
+                });
+                if (!matchesType) return false;
               }
 
               return true;
@@ -7297,52 +7350,72 @@ export default function AdminConsole({
                       )}
                     </div>
 
-                    {/* Section filter */}
-                    <div>
-                      <select
-                        value={eventsFilterSection}
-                        onChange={(e) => setEventsFilterSection(e.target.value)}
-                        className="w-full py-2 px-3 text-xs bg-white rounded-xl border border-slate-200 font-medium cursor-pointer"
-                      >
-                        <option value="Tous">Toutes les sections / filières</option>
-                        {SECTIONS_OPTIONS.map((sec) => (
-                          <option key={sec} value={sec}>{sec}</option>
-                        ))}
-                      </select>
-                    </div>
+                    {/* Section filter (Multi-Select Checkboxes) */}
+                    <MultiSelectCheckboxFilter
+                      id="admin-events-filter-section"
+                      label="Filière / Section"
+                      placeholder="Toutes les sections"
+                      options={SECTIONS_OPTIONS.map((sec) => ({ value: sec, label: sec }))}
+                      selectedValues={eventsFilterSection}
+                      onChange={setEventsFilterSection}
+                    />
 
-                    {/* Type Filter */}
-                    <div>
-                      <select
-                        value={eventsFilterType}
-                        onChange={(e) => setEventsFilterType(e.target.value)}
-                        className="w-full py-2 px-3 text-xs bg-white rounded-xl border border-slate-200 font-medium cursor-pointer sm:col-span-2 lg:col-span-1"
-                      >
-                        <option value="all">Tous les types d'événements</option>
-                        <option value="live">Séances Live Zoom uniquement</option>
-                        <option value="homework">Devoirs & Exercices</option>
-                        <option value="exam">Examens & Devoirs de Synthèse</option>
-                        <option value="event">Événements généraux</option>
-                      </select>
-                    </div>
+                    {/* Type Filter (Multi-Select Checkboxes) */}
+                    <MultiSelectCheckboxFilter
+                      id="admin-events-filter-type"
+                      label="Type d'événement"
+                      placeholder="Tous les types"
+                      options={[
+                        { value: "live", label: "Séances Live Zoom", accentClassName: "bg-emerald-500" },
+                        { value: "homework", label: "Devoirs & Exercices", accentClassName: "bg-blue-500" },
+                        { value: "exam", label: "Examens & Synthèses", accentClassName: "bg-rose-500" },
+                        { value: "event", label: "Événements généraux", accentClassName: "bg-amber-500" }
+                      ]}
+                      selectedValues={eventsFilterType}
+                      onChange={setEventsFilterType}
+                    />
                   </div>
 
                   {/* Active filters pill / reset button */}
-                  {(eventsSearchQuery || eventsFilterSection !== "Tous" || eventsFilterType !== "all") && (
-                    <div className="flex items-center justify-between pt-1 border-t border-slate-200 text-[11px] text-slate-500">
-                      <span>
-                        Filtres actifs — <strong>{filteredLiveEvents.length}</strong> séance(s) affichée(s)
-                      </span>
+                  {(eventsSearchQuery || eventsFilterSection.length > 0 || eventsFilterType.length > 0) && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 text-[11px] text-slate-500">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>
+                          Filtres actifs — <strong>{filteredLiveEvents.length}</strong> séance(s) affichée(s)
+                        </span>
+                        {eventsFilterSection.map((sec) => (
+                          <button
+                            key={`es-${sec}`}
+                            type="button"
+                            onClick={() => setEventsFilterSection((prev) => prev.filter((v) => v !== sec))}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10.5px] font-semibold cursor-pointer"
+                          >
+                            <span>{sec}</span>
+                            <X size={10} />
+                          </button>
+                        ))}
+                        {eventsFilterType.map((et) => (
+                          <button
+                            key={`et-${et}`}
+                            type="button"
+                            onClick={() => setEventsFilterType((prev) => prev.filter((v) => v !== et))}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10.5px] font-semibold cursor-pointer"
+                          >
+                            <span>{et}</span>
+                            <X size={10} />
+                          </button>
+                        ))}
+                      </div>
                       <button
                         type="button"
                         onClick={() => {
                           setEventsSearchQuery("");
-                          setEventsFilterSection("Tous");
-                          setEventsFilterType("all");
+                          setEventsFilterSection([]);
+                          setEventsFilterType([]);
                         }}
-                        className="text-emerald-600 hover:text-emerald-700 font-bold underline cursor-pointer"
+                        className="text-rose-600 hover:text-rose-700 font-bold cursor-pointer"
                       >
-                        Réinitialiser les filtres
+                        Effacer les filtres
                       </button>
                     </div>
                   )}
@@ -8599,21 +8672,23 @@ export default function AdminConsole({
                   />
                 </div>
 
-                <select
-                  value={auditAgentFilter}
-                  onChange={(e) => setAuditAgentFilter(e.target.value)}
-                  className="text-xs p-1.5 border border-gray-200 rounded-lg outline-hidden font-bold bg-white text-[#1F2937] shrink-0"
-                >
-                  <option value="all">Tous les agents validateurs</option>
-                  {Array.from(new Set(auditLogs.map(l => l.agentId))).map(id => {
-                    const agentName = auditLogs.find(l => l.agentId === id)?.agentName || id;
-                    return (
-                      <option key={id} value={id}>
-                        {agentName}
-                      </option>
-                    );
-                  })}
-                </select>
+                <div className="min-w-[210px]">
+                  <MultiSelectCheckboxFilter
+                    id="admin-audit-filter-agent"
+                    label="Agent validateur"
+                    placeholder="Tous les agents"
+                    options={Array.from(new Set(auditLogs.map((l) => l.agentId))).map((id) => {
+                      const agentName = auditLogs.find((l) => l.agentId === id)?.agentName || id;
+                      return {
+                        value: id,
+                        label: agentName,
+                        count: auditLogs.filter((l) => l.agentId === id).length
+                      };
+                    })}
+                    selectedValues={auditAgentFilter}
+                    onChange={setAuditAgentFilter}
+                  />
+                </div>
               </div>
             </div>
 
@@ -8638,7 +8713,7 @@ export default function AdminConsole({
                         log.agentName.toLowerCase().includes(auditSearch.toLowerCase()) ||
                         log.paymentMethod.toLowerCase().includes(auditSearch.toLowerCase());
                       
-                      const matchesAgent = auditAgentFilter === "all" || log.agentId === auditAgentFilter;
+                      const matchesAgent = auditAgentFilter.length === 0 || auditAgentFilter.includes(log.agentId);
 
                       return matchesSearch && matchesAgent;
                     });

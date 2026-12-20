@@ -4,6 +4,7 @@ import { Language, translations } from "../lib/translations";
 import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
 import ChapterTabsBar from "./student/ChapterTabsBar";
+import { useSyncedChapterOrderConfig, resolveChapterOrderForContext, sortChaptersBySyncedOrder } from "../utils/chapterOrder";
 import { useSettings } from "./SettingsContext";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments, getGlobalCustomChapters } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeString, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
@@ -439,6 +440,17 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
     );
   }, [filteredCourses, matchesCourseChapter]);
 
+  const { config: chapterOrderConfig } = useSyncedChapterOrderConfig();
+
+  const orderedAvailableChapters = useMemo(() => {
+    const resolvedKeys = resolveChapterOrderForContext(chapterOrderConfig, {
+      grade: primitiveGrade,
+      category: "course",
+      period: selectedTrimestre || "*",
+    });
+    return sortChaptersBySyncedOrder(availableChapters, resolvedKeys);
+  }, [availableChapters, chapterOrderConfig, primitiveGrade, selectedTrimestre]);
+
   const coursesFilteredByChapter = useMemo(() => {
     if (activeChapter === "ALL") {
       return [...filteredCourses].sort(compareFifoAscending);
@@ -504,7 +516,7 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
 
       {/* Chapter Filtering Tabs with Left/Right Scroll Arrows */}
       <ChapterTabsBar
-        availableChapters={availableChapters}
+        availableChapters={orderedAvailableChapters}
         activeChapter={activeChapter}
         handleTabChange={handleTabChange}
         getChapterCount={(chapter) =>

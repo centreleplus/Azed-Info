@@ -21,6 +21,7 @@ import { ExerciseItem } from "./ExerciceDetailModal";
 import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
 import ChapterTabsBar from "./student/ChapterTabsBar";
+import { useSyncedChapterOrderConfig, resolveChapterOrderForContext, sortChaptersBySyncedOrder } from "../utils/chapterOrder";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, initializeGlobalDocuments, getGlobalDocuments, getGlobalCustomChapters } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, normalize, normalizePeriodKey, formatPeriodDisplayLabel } from "../utils/documentFilter";
 import { UserContext, getActiveUserSynced } from "./AuthContext";
@@ -544,6 +545,17 @@ export default function DevoirsView({
     );
   }, [filteredDevoirs, getItemChapterLabel, matchesDevoirChapter]);
 
+  const { config: chapterOrderConfig } = useSyncedChapterOrderConfig();
+
+  const orderedAvailableChapters = useMemo(() => {
+    const resolvedKeys = resolveChapterOrderForContext(chapterOrderConfig, {
+      grade: primitiveGrade,
+      category: selectedTrimestre === "revision" ? "revision" : "devoir",
+      period: selectedTrimestre || "*",
+    });
+    return sortChaptersBySyncedOrder(availableChapters, resolvedKeys);
+  }, [availableChapters, chapterOrderConfig, primitiveGrade, selectedTrimestre]);
+
   const devoirsFilteredByChapter = useMemo(() => {
     if (activeChapter === "ALL") {
       return [...filteredDevoirs].sort(compareFifoAscending);
@@ -632,7 +644,7 @@ export default function DevoirsView({
 
       {/* Chapter Filtering Tabs */}
       <ChapterTabsBar
-        availableChapters={availableChapters}
+        availableChapters={orderedAvailableChapters}
         activeChapter={activeChapter}
         handleTabChange={handleTabChange}
         getChapterCount={(chapter) =>

@@ -9794,6 +9794,162 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
     }
   );
 
+  // Read synced chapter order configuration (Students & Admin)
+  app.get(["/api/chapters/order", "/api/admin/chapters/order"], (_req, res) => {
+    try {
+      db = loadDb();
+      const stored = (db as any).chapterOrderConfig || {};
+      const globalOrder = Array.isArray(stored.globalOrder) ? stored.globalOrder : [];
+      const scopedOrders =
+        stored.scopedOrders && typeof stored.scopedOrders === "object" ? stored.scopedOrders : {};
+      const updatedAt = typeof stored.updatedAt === "string" ? stored.updatedAt : null;
+
+      return res.json({
+        success: true,
+        globalOrder,
+        scopedOrders,
+        updatedAt
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || "Impossible de lire l'ordre des chapitres."
+      });
+    }
+  });
+
+  // Update synced chapter order configuration (Admin only) + Realtime WS Broadcast to Students
+  app.patch(["/api/chapters/order", "/api/admin/chapters/order"], (req, res) => {
+    try {
+      db = loadDb();
+      const ctx = resolveStudentContextFromRequest(req, db);
+      if (!ctx.isStaff) {
+        return res.status(403).json({
+          success: false,
+          error: "Accès refusé : seuls les administrateurs peuvent modifier l'ordre des chapitres."
+        });
+      }
+
+      const isReset = req.body?.reset === true;
+      const rawChapters = Array.isArray(req.body?.orderedChapters) ? req.body.orderedChapters : null;
+      if (!isReset && (!rawChapters || rawChapters.length === 0)) {
+        return res.status(400).json({
+          success: false,
+          error: "Payload invalide : orderedChapters doit être un tableau non vide."
+        });
+      }
+      if (rawChapters && rawChapters.length > 200) {
+        return res.status(400).json({
+          success: false,
+          error: "Nombre maximal de chapitres dépassé."
+        });
+      }
+
+      const normalizeChapterKeyServer = (val: string): string => {
+        const cleaned = String(val || "")
+          .trim()
+          .replace(/\s+/g, " ")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toLowerCase();
+        if (!cleaned || cleaned === "all" || cleaned === "tous") return "";
+        if (cleaned === "rappel" || cleaned === "rappels") return "rappels";
+        return cleaned;
+      };
+
+      const cleanedChapters: string[] = [];
+      const seenChapters = new Set<string>();
+      for (const ch of rawChapters || []) {
+        if (typeof ch !== "string" || ch.length > 160) {
+          return res.status(400).json({
+            success: false,
+            error: "Nom de chapitre invalide dans orderedChapters."
+          });
+        }
+        const key = normalizeChapterKeyServer(ch);
+        if (key && !seenChapters.has(key)) {
+          seenChapters.add(key);
+          cleanedChapters.push(key);
+        }
+      }
+
+      if (!isReset && cleanedChapters.length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: "Aucun chapitre valide à enregistrer."
+        });
+      }
+
+      const rawScopeKeys: unknown[] = Array.isArray(req.body?.scopeKeys) && req.body.scopeKeys.length > 0
+        ? req.body.scopeKeys
+        : typeof req.body?.scopeKey === "string" && req.body.scopeKey.trim()
+        ? [req.body.scopeKey.trim()]
+        : ["*|*|*"];
+
+      if (rawScopeKeys.length > 25) {
+        return res.status(400).json({
+          success: false,
+          error: "Nombre maximal de portées dépassé."
+        });
+      }
+
+      const scopeKeyRegex = /^[a-z0-9 *_-]{1,80}\|[a-z0-9 *_-]{1,80}\|[a-z0-9 *_-]{1,80}$/i;
+      const validScopeKeys: string[] = [];
+      for (const sk of rawScopeKeys) {
+        if (typeof sk !== "string" || !scopeKeyRegex.test(sk.trim())) {
+          return res.status(400).json({
+            success: false,
+            error: "Clé de portée de chapitre invalide."
+          });
+        }
+        const trimmedKey = sk.trim().toLowerCase();
+        if (!validScopeKeys.includes(trimmedKey)) {
+          validScopeKeys.push(trimmedKey);
+        }
+      }
+
+      if (!(db as any).chapterOrderConfig || typeof (db as any).chapterOrderConfig !== "object") {
+        (db as any).chapterOrderConfig = { globalOrder: [], scopedOrders: {}, updatedAt: null };
+      }
+      const config = (db as any).chapterOrderConfig;
+      if (!Array.isArray(config.globalOrder)) config.globalOrder = [];
+      if (!config.scopedOrders || typeof config.scopedOrders !== "object") config.scopedOrders = {};
+
+      for (const scopeKey of validScopeKeys) {
+        if (scopeKey === "*|*|*") {
+          config.globalOrder = isReset ? [] : cleanedChapters;
+        } else if (isReset) {
+          delete config.scopedOrders[scopeKey];
+        } else {
+          config.scopedOrders[scopeKey] = cleanedChapters;
+        }
+      }
+
+      const updatedAt = new Date().toISOString();
+      config.updatedAt = updatedAt;
+      saveDb(db);
+
+      const responsePayload = {
+        globalOrder: config.globalOrder,
+        scopedOrders: config.scopedOrders,
+        scopeKeys: validScopeKeys,
+        updatedAt
+      };
+
+      broadcastRealtime("CHAPTERS_REORDERED", responsePayload);
+
+      return res.json({
+        success: true,
+        ...responsePayload
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        success: false,
+        error: err?.message || "Erreur lors de la sauvegarde de l'ordre des chapitres."
+      });
+    }
+  });
+
   // Extract a quiz from text/PDF using Gemini AI
   app.post("/api/quizzes/extract", async (req, res) => {
     const { text, fileBase64, fileType } = req.body;

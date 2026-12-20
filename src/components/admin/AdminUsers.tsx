@@ -19,13 +19,15 @@ import {
   MapPin,
   Building2,
   Clock,
-  Mail
+  Mail,
+  X
 } from "lucide-react";
 import { User } from "../../types";
 import MetricCard from "../MetricCard";
 import { normalizeBadge } from "../../constants/badges";
 import { DynamicPagination } from "../DynamicPagination";
 import { EditUserModal, normalizeStudyGroup, normalizeAcademicLevel } from "./EditUserModal";
+import { MultiSelectCheckboxFilter } from "./MultiSelectCheckboxFilter";
 import { DeleteConfirmModal } from "../DeleteConfirmModal";
 import { syncAndSaveUser } from "../../services/UserService";
 import { handleAdminBadgeChange } from "../AuthContext";
@@ -98,10 +100,10 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
 }) => {
   const [userSubTab, setUserSubTab] = useState<"students" | "resets">("students");
   const [userSearch, setUserSearch] = useState("");
-  const [gradeFilter, setGradeFilter] = useState("Tous les Niveaux");
-  const [sectionFilter, setSectionFilter] = useState("Toutes les sections");
-  const [groupFilter, setGroupFilter] = useState("Tous les groupes");
-  const [statusFilter, setStatusFilter] = useState("Tous les statuts");
+  const [gradeFilter, setGradeFilter] = useState<string[]>([]);
+  const [sectionFilter, setSectionFilter] = useState<string[]>([]);
+  const [groupFilter, setGroupFilter] = useState<string[]>([]);
+  const [statusFilter, setStatusFilter] = useState<string[]>([]);
   const [currentPage, setCurrentPage] = useState(1);
 
   // Per-row password visibility & copy feedback
@@ -161,35 +163,41 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
       const matchGroup = normalizeStudyGroup(u.groupe_etude || u.studyGroup).toLowerCase().includes(q);
       if (!matchName && !matchEmail && !matchPhone && !matchCity && !matchSchool && !matchGroup) return false;
     }
-    if (gradeFilter !== "Tous les Niveaux" && gradeFilter !== "Tous") {
+    if (gradeFilter.length > 0) {
       const g = (u.grade || u.level || "").toLowerCase();
-      if (!g.includes(gradeFilter.toLowerCase())) return false;
+      const matchesGrade = gradeFilter.some((sel) => g.includes(sel.toLowerCase()));
+      if (!matchesGrade) return false;
     }
-    if (sectionFilter !== "Toutes les sections" && sectionFilter !== "Tous") {
+    if (sectionFilter.length > 0) {
       const s = (u.section || u.stream || "").toLowerCase();
-      if (!s.includes(sectionFilter.toLowerCase())) return false;
+      const matchesSection = sectionFilter.some((sel) => s.includes(sel.toLowerCase()));
+      if (!matchesSection) return false;
     }
-    if (groupFilter !== "Tous les groupes" && groupFilter !== "Tous") {
+    if (groupFilter.length > 0) {
       const grp = normalizeStudyGroup(u.groupe_etude || u.studyGroup);
-      if (groupFilter === "Non assigné") {
-        if (grp !== "Non assigné") return false;
-      } else if (grp !== groupFilter) {
-        return false;
-      }
+      const matchesGroup = groupFilter.some((sel) =>
+        sel === "Non assigné" ? grp === "Non assigné" : grp === sel
+      );
+      if (!matchesGroup) return false;
     }
-    if (statusFilter !== "Tous les statuts" && statusFilter !== "Tous") {
+    if (statusFilter.length > 0) {
       const isBlocked =
         (u as any).isBlocked === true ||
         u.status === "disabled" ||
         (u.status as any) === "blocked" ||
         (u as any).accountStatus === "BLOCKED";
-      if (statusFilter === "ACTIVE") {
-        if (isBlocked || ((u.status as any) !== "active" && (u.status as any) !== "actif" && !u.verified)) return false;
-      } else if (statusFilter === "HOLD") {
-        if (isBlocked || ((u.status as any) !== "pending" && (u.status as any) !== "hold")) return false;
-      } else if (statusFilter === "BLOCKED") {
-        if (!isBlocked) return false;
-      }
+      const isActive =
+        !isBlocked &&
+        ((u.status as any) === "active" || (u.status as any) === "actif" || u.verified === true);
+      const isHold =
+        !isBlocked && ((u.status as any) === "pending" || (u.status as any) === "hold");
+      const matchesStatus = statusFilter.some((sel) => {
+        if (sel === "ACTIVE") return isActive;
+        if (sel === "HOLD") return isHold;
+        if (sel === "BLOCKED") return isBlocked;
+        return false;
+      });
+      if (!matchesStatus) return false;
     }
     return true;
   });
@@ -598,100 +606,176 @@ export const AdminUsers: React.FC<AdminUsersProps> = ({
             />
           </div>
 
-          {/* Filter Bar with Search and Dropdowns */}
-          <div className="border border-slate-200 dark:border-slate-800 p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 backdrop-blur-xs flex flex-wrap gap-4 items-center justify-between shadow-2xs">
-            <div className="flex items-center gap-2.5 flex-1 min-w-[240px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 shadow-2xs">
-              <Search className="text-slate-400 shrink-0 w-4 h-4 stroke-[2]" />
-              <input
-                type="text"
-                placeholder="Rechercher par nom, email, téléphone, ville, lycée, groupe..."
-                value={userSearch}
-                onChange={(e) => {
-                  setUserSearch(e.target.value);
+          {/* Filter Bar with Search and Multi-Select Checkbox Popovers */}
+          <div className="border border-slate-200 dark:border-slate-800 p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 backdrop-blur-xs space-y-3 shadow-2xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+              <div className="space-y-1 sm:col-span-2 lg:col-span-1">
+                <label className="flex items-center gap-1.5 text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide !leading-tight">
+                  <Search size={11} className="shrink-0" />
+                  <span>Recherche</span>
+                </label>
+                <div className="relative">
+                  <input
+                    type="text"
+                    placeholder="Nom, email, ville, lycée..."
+                    value={userSearch}
+                    onChange={(e) => {
+                      setUserSearch(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="w-full h-9 pl-3 pr-7 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:outline-hidden placeholder:text-slate-400 text-slate-800 dark:text-white !leading-tight"
+                  />
+                  {userSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserSearch("");
+                        setCurrentPage(1);
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <MultiSelectCheckboxFilter
+                id="admin-users-filter-grade"
+                label="Niveau"
+                icon={<GraduationCap size={11} />}
+                placeholder="Tous les niveaux"
+                options={GRADES_OPTIONS.map((g) => ({
+                  value: g,
+                  label: g,
+                  count: studentList.filter((u) => (u.grade || u.level || "").toLowerCase().includes(g.toLowerCase())).length
+                }))}
+                selectedValues={gradeFilter}
+                onChange={(next) => {
+                  setGradeFilter(next);
                   setCurrentPage(1);
                 }}
-                className="w-full text-xs font-medium border-0 bg-transparent focus:outline-hidden placeholder:text-slate-400 text-slate-800 dark:text-white"
+              />
+
+              <MultiSelectCheckboxFilter
+                id="admin-users-filter-section"
+                label="Filière"
+                icon={<Filter size={11} />}
+                placeholder="Toutes les sections"
+                options={SECTIONS_OPTIONS.map((s) => ({
+                  value: s,
+                  label: s,
+                  count: studentList.filter((u) => (u.section || u.stream || "").toLowerCase().includes(s.toLowerCase())).length
+                }))}
+                selectedValues={sectionFilter}
+                onChange={(next) => {
+                  setSectionFilter(next);
+                  setCurrentPage(1);
+                }}
+              />
+
+              <MultiSelectCheckboxFilter
+                id="admin-users-filter-group"
+                label="Groupe"
+                icon={<Users size={11} />}
+                placeholder="Tous les groupes"
+                options={GROUP_OPTIONS.map((grp) => ({
+                  value: grp,
+                  label: grp,
+                  count: studentList.filter((u) => normalizeStudyGroup(u.groupe_etude || u.studyGroup) === grp).length
+                }))}
+                selectedValues={groupFilter}
+                onChange={(next) => {
+                  setGroupFilter(next);
+                  setCurrentPage(1);
+                }}
+              />
+
+              <MultiSelectCheckboxFilter
+                id="admin-users-filter-status"
+                label="Statut"
+                placeholder="Tous les statuts"
+                options={[
+                  { value: "ACTIVE", label: "Actif (Validé)", accentClassName: "bg-emerald-500" },
+                  { value: "HOLD", label: "En attente (Hold)", accentClassName: "bg-amber-500" },
+                  { value: "BLOCKED", label: "Bloqué", accentClassName: "bg-rose-500" }
+                ]}
+                selectedValues={statusFilter}
+                onChange={(next) => {
+                  setStatusFilter(next);
+                  setCurrentPage(1);
+                }}
               />
             </div>
 
-            <div className="flex gap-2.5 flex-wrap items-center text-xs">
-              <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs">
-                <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="text-slate-500 font-extrabold uppercase text-[10px]">Niveau :</span>
-                <select
-                  value={gradeFilter}
-                  onChange={(e) => {
-                    setGradeFilter(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                  className="bg-transparent text-xs font-bold text-slate-800 dark:text-white focus:outline-hidden cursor-pointer"
-                >
-                  <option value="Tous les Niveaux">Tous les Niveaux</option>
-                  {GRADES_OPTIONS.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
+            {(userSearch.trim() || gradeFilter.length > 0 || sectionFilter.length > 0 || groupFilter.length > 0 || statusFilter.length > 0) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[10.5px] font-bold text-slate-500 dark:text-slate-400 mr-1">
+                    Filtres actifs ({gradeFilter.length + sectionFilter.length + groupFilter.length + statusFilter.length + (userSearch.trim() ? 1 : 0)}) :
+                  </span>
+                  {gradeFilter.map((g) => (
+                    <button
+                      key={`u-g-${g}`}
+                      type="button"
+                      onClick={() => setGradeFilter((prev) => prev.filter((v) => v !== g))}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-100 text-blue-800 text-[10.5px] font-semibold cursor-pointer !leading-tight"
+                    >
+                      <span>{g}</span>
+                      <X size={10} />
+                    </button>
                   ))}
-                </select>
-              </div>
-
-              <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs">
-                <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="text-slate-500 font-extrabold uppercase text-[10px]">Filière :</span>
-                <select
-                  value={sectionFilter}
-                  onChange={(e) => {
-                    setSectionFilter(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                  className="bg-transparent text-xs font-bold text-slate-800 dark:text-white focus:outline-hidden cursor-pointer max-w-[160px] truncate"
-                >
-                  <option value="Toutes les sections">Toutes les sections</option>
-                  {SECTIONS_OPTIONS.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
+                  {sectionFilter.map((s) => (
+                    <button
+                      key={`u-s-${s}`}
+                      type="button"
+                      onClick={() => setSectionFilter((prev) => prev.filter((v) => v !== s))}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[10.5px] font-semibold cursor-pointer !leading-tight"
+                    >
+                      <span>{s}</span>
+                      <X size={10} />
+                    </button>
                   ))}
-                </select>
-              </div>
-
-              <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs">
-                <Users className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <span className="text-slate-500 font-extrabold uppercase text-[10px]">Groupe :</span>
-                <select
-                  value={groupFilter}
-                  onChange={(e) => {
-                    setGroupFilter(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                  className="bg-transparent text-xs font-bold text-slate-800 dark:text-white focus:outline-hidden cursor-pointer"
-                >
-                  <option value="Tous les groupes">Tous les groupes</option>
-                  {GROUP_OPTIONS.map((grp) => (
-                    <option key={grp} value={grp}>
-                      {grp}
-                    </option>
+                  {groupFilter.map((grp) => (
+                    <button
+                      key={`u-grp-${grp}`}
+                      type="button"
+                      onClick={() => setGroupFilter((prev) => prev.filter((v) => v !== grp))}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 text-[10.5px] font-semibold cursor-pointer !leading-tight"
+                    >
+                      <span>{grp}</span>
+                      <X size={10} />
+                    </button>
                   ))}
-                </select>
-              </div>
-
-              <div className="flex items-center gap-1.5 bg-white dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 shadow-2xs">
-                <span className="text-slate-500 font-extrabold uppercase text-[10px]">Statut :</span>
-                <select
-                  value={statusFilter}
-                  onChange={(e) => {
-                    setStatusFilter(e.target.value);
+                  {statusFilter.map((st) => (
+                    <button
+                      key={`u-st-${st}`}
+                      type="button"
+                      onClick={() => setStatusFilter((prev) => prev.filter((v) => v !== st))}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10.5px] font-semibold cursor-pointer !leading-tight"
+                    >
+                      <span>{st}</span>
+                      <X size={10} />
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserSearch("");
+                    setGradeFilter([]);
+                    setSectionFilter([]);
+                    setGroupFilter([]);
+                    setStatusFilter([]);
                     setCurrentPage(1);
                   }}
-                  className="bg-transparent text-xs font-bold text-slate-800 dark:text-white focus:outline-hidden cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 hover:text-rose-600 hover:border-rose-300 transition cursor-pointer !leading-tight"
                 >
-                  <option value="Tous les statuts">Tous les statuts</option>
-                  <option value="ACTIVE">Actif (Validé)</option>
-                  <option value="HOLD">En attente (Hold)</option>
-                  <option value="BLOCKED">Bloqué</option>
-                </select>
+                  <RotateCcw size={11} />
+                  <span>Effacer les filtres</span>
+                </button>
               </div>
-            </div>
+            )}
           </div>
 
           {/* Students Directory Table - 8 Required Columns */}

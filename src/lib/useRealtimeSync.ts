@@ -341,6 +341,11 @@ export function handleIncomingRealtimeDocumentPacket(parsed: any) {
   if (!parsed || typeof parsed !== "object") return;
   const rawType = String(parsed.type || parsed.event || parsed.action || "").toUpperCase().trim();
 
+  if (rawType === "CHAPTERS_REORDERED") {
+    window.dispatchEvent(new CustomEvent("zed-chapters-order-updated", { detail: parsed }));
+    return;
+  }
+
   const isDocEvent =
     DOCUMENT_SYNC_EVENT_TYPES.has(rawType) ||
     rawType.includes("DOCUMENT") ||

@@ -19,6 +19,7 @@ import { Language, translations } from "../lib/translations";
 import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
 import ChapterTabsBar from "./student/ChapterTabsBar";
+import { useSyncedChapterOrderConfig, resolveChapterOrderForContext, sortChaptersBySyncedOrder } from "../utils/chapterOrder";
 import { getYouTubeEmbedUrl } from "../lib/youtube";
 import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
@@ -428,6 +429,16 @@ export default function CorrectionView({
   }, [exercises]);
 
   const defaultCorrectionChapters = useMemo(() => ["ALL", ...uniqueModules], [uniqueModules]);
+  const { config: chapterOrderConfig } = useSyncedChapterOrderConfig();
+
+  const orderedCorrectionChapters = useMemo(() => {
+    const resolvedKeys = resolveChapterOrderForContext(chapterOrderConfig, {
+      grade: primitiveGrade,
+      category: selectedTrimestre === "revision" ? "revision" : "correction",
+      period: selectedTrimestre || "*",
+    });
+    return sortChaptersBySyncedOrder(defaultCorrectionChapters, resolvedKeys);
+  }, [defaultCorrectionChapters, chapterOrderConfig, primitiveGrade, selectedTrimestre]);
 
   // Filter exercises by selected module
   const filteredExercises = useMemo(() => {
@@ -513,7 +524,7 @@ export default function CorrectionView({
 
       {/* Chapter/Série Filtering Tabs */}
       <ChapterTabsBar
-        availableChapters={defaultCorrectionChapters}
+        availableChapters={orderedCorrectionChapters}
         activeChapter={selectedModule === "all" ? "ALL" : selectedModule}
         handleTabChange={(mod) => {
           setSelectedModule(mod === "ALL" ? "all" : mod);
