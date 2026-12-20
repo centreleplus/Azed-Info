@@ -129,7 +129,7 @@ export const MultiSelectCheckboxFilter: React.FC<MultiSelectCheckboxFilterProps>
           role="listbox"
           aria-multiselectable="true"
           aria-label={label}
-          className="absolute left-0 right-0 sm:min-w-[240px] mt-1.5 z-40 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl overflow-hidden"
+          className="absolute left-0 right-0 sm:min-w-[260px] mt-1.5 z-50 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl overflow-hidden"
         >
           {/* Quick Actions Header */}
           <div className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-50 dark:bg-slate-800/70 border-b border-slate-100 dark:border-slate-800">
@@ -153,7 +153,7 @@ export const MultiSelectCheckboxFilter: React.FC<MultiSelectCheckboxFilterProps>
           </div>
 
           {/* Options List */}
-          <div className="max-h-60 overflow-y-auto p-1.5 space-y-0.5">
+          <div className="max-h-[320px] overflow-y-auto p-1.5 space-y-0.5">
             {options.length === 0 ? (
               <div className="px-2.5 py-3 text-[11px] text-slate-400 text-center italic">
                 Aucune option disponible

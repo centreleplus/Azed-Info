@@ -24,7 +24,8 @@ import {
   Clock,
   Bookmark,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Filter
 } from "lucide-react";
 import { CourseItem } from "../../types";
 import { getCategoryStyle, getCategoryDisplayName } from "../DocumentManagementCard";
@@ -79,6 +80,17 @@ const GRADE_FILTER_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "3ème", label: "3ème" },
   { value: "4ème", label: "4ème" },
   { value: "Tous les niveaux", label: "Tous les niveaux" }
+];
+
+// Strictly aligned with platform reference (#/admin/users & #/admin/nouveau-doc)
+const STANDARD_SECTION_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: "Sciences de l'Informatique", label: "Sciences de l'Informatique" },
+  { value: "Mathématiques", label: "Mathématiques" },
+  { value: "Sciences Expérimentales", label: "Sciences Expérimentales" },
+  { value: "Sciences Techniques", label: "Sciences Techniques" },
+  { value: "Économie & Gestion", label: "Économie & Gestion" },
+  { value: "Lettres", label: "Lettres" },
+  { value: "Sport", label: "Sport" }
 ];
 
 // Strictly aligned with #/admin/nouveau-doc
@@ -303,6 +315,141 @@ function matchesSingleGradeFilter(docGrades: string[], filterGrade: string): boo
   });
 }
 
+function normalizeSectionToken(raw: string): string {
+  const clean = String(raw || "").trim().replace(/\s+/g, " ");
+  if (!clean) return "";
+  const norm = clean
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[.’'`]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (
+    norm === "all" ||
+    norm === "tous" ||
+    norm === "toutes" ||
+    norm.includes("toutes les filiere") ||
+    norm.includes("toutes les section") ||
+    norm === "tous les filieres" ||
+    norm === "tous les sections"
+  ) {
+    return "Toutes les filières";
+  }
+  if (norm === "tc" || norm === "tronc commun" || norm.includes("tronc commun")) {
+    return "Tronc Commun";
+  }
+  if (
+    norm === "si" ||
+    norm === "info" ||
+    norm === "informatique" ||
+    norm === "sc info" ||
+    norm === "sc. info" ||
+    norm === "sciences info" ||
+    norm === "sciences informatique" ||
+    norm === "sciences de l'informatique" ||
+    norm.includes("informatique")
+  ) {
+    return "Sciences de l'Informatique";
+  }
+  if (
+    norm === "math" ||
+    norm === "maths" ||
+    norm === "mathematique" ||
+    norm === "mathematiques" ||
+    norm.startsWith("math")
+  ) {
+    return "Mathématiques";
+  }
+  if (
+    norm === "exp" ||
+    norm === "sc exp" ||
+    norm === "sc. exp" ||
+    norm === "sciences exp" ||
+    norm === "sciences exp." ||
+    norm.includes("experimentale") ||
+    norm.includes("experimental")
+  ) {
+    return "Sciences Expérimentales";
+  }
+  if (
+    norm === "tech" ||
+    norm === "technique" ||
+    norm === "techniques" ||
+    norm === "sc tech" ||
+    norm === "sc. tech" ||
+    norm === "sciences tech" ||
+    norm === "sciences tech." ||
+    norm.includes("technique")
+  ) {
+    return "Sciences Techniques";
+  }
+  if (
+    norm === "eco" ||
+    norm === "eco gestion" ||
+    norm === "eco & gestion" ||
+    norm === "economie" ||
+    norm.includes("economie") ||
+    norm.includes("gestion")
+  ) {
+    return "Économie & Gestion";
+  }
+  if (norm === "lettre" || norm === "lettres" || norm.includes("lettre")) {
+    return "Lettres";
+  }
+  if (norm === "sport" || norm === "sports" || norm.includes("sport")) {
+    return "Sport";
+  }
+  return clean;
+}
+
+/**
+ * Extracts normalized sections/filières from a document.
+ * Documents with no explicit section return [] (excluded when a specific filière filter is checked).
+ */
+function extractDocSections(doc: CourseItem): string[] {
+  const rawTokens: string[] = [];
+
+  if (Array.isArray(doc.target?.streams) && doc.target.streams.length > 0) {
+    rawTokens.push(...doc.target.streams.map((s) => String(s)));
+  } else if (Array.isArray((doc as any).streams) && (doc as any).streams.length > 0) {
+    rawTokens.push(...(doc as any).streams.map((s: any) => String(s)));
+  } else if (Array.isArray((doc as any).filieres) && (doc as any).filieres.length > 0) {
+    rawTokens.push(...(doc as any).filieres.map((s: any) => String(s)));
+  } else {
+    const rawStr = String(
+      doc.section || (doc as any).stream || (doc as any).filiere || ""
+    ).trim();
+    if (rawStr) {
+      rawTokens.push(...rawStr.split(/[,;|/]+/));
+    }
+  }
+
+  const normalized = rawTokens
+    .map((tok) => normalizeSectionToken(tok))
+    .filter(Boolean);
+
+  return Array.from(new Set(normalized));
+}
+
+function matchesSingleSectionFilter(docSections: string[], filterSection: string): boolean {
+  if (docSections.length === 0) return false;
+  const canonicalFilter = normalizeSectionToken(filterSection);
+  if (!canonicalFilter) return false;
+
+  if (canonicalFilter === "Toutes les filières") {
+    return docSections.includes("Toutes les filières");
+  }
+  if (canonicalFilter === "Tronc Commun") {
+    return docSections.includes("Tronc Commun");
+  }
+  return (
+    docSections.includes(canonicalFilter) ||
+    docSections.includes("Toutes les filières")
+  );
+}
+
 function buildPublicationDoc(c: CourseItem): BuiltPublicationDoc {
   const gradeList = extractDocGrades(c);
   const streamList =
@@ -455,6 +602,7 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
   const [courseSearchText, setCourseSearchText] = useState("");
   const [selectedFormats, setSelectedFormats] = useState<string[]>([]);
   const [selectedGrades, setSelectedGrades] = useState<string[]>([]);
+  const [selectedSections, setSelectedSections] = useState<string[]>([]);
   const [selectedTiers, setSelectedTiers] = useState<string[]>([]);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [selectedPeriods, setSelectedPeriods] = useState<string[]>([]);
@@ -747,8 +895,8 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
     };
   }, [selectedGrades, selectedCategories, selectedPeriods]);
 
-  // Courses filtered by everything EXCEPT chapter (used to compute chapter bar counts & list cleanly)
-  const coursesBeforeChapterFilter = useMemo(() => {
+  // Helper matching all filters EXCEPT section & chapter (for accurate faceted section counts)
+  const coursesFilteredWithoutSectionOrChapter = useMemo(() => {
     return unifiedCourses.filter((c) => {
       if (selectedFormats.length > 0) {
         const docFmt = normalizeDocFormat(c);
@@ -803,6 +951,15 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
     selectedTiers,
     courseSearchText
   ]);
+
+  // Courses filtered by everything EXCEPT chapter (includes Filière OR-matching)
+  const coursesBeforeChapterFilter = useMemo(() => {
+    if (selectedSections.length === 0) return coursesFilteredWithoutSectionOrChapter;
+    return coursesFilteredWithoutSectionOrChapter.filter((c) => {
+      const docSections = extractDocSections(c);
+      return selectedSections.some((sel) => matchesSingleSectionFilter(docSections, sel));
+    });
+  }, [coursesFilteredWithoutSectionOrChapter, selectedSections]);
 
   // Ordered chapters list (taxonomy from docs + custom chapters, ordered by synced admin config)
   const orderedChapterEntries = useMemo(() => {
@@ -887,6 +1044,63 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
       count: unifiedCourses.filter((doc) => matchesSingleGradeFilter(extractDocGrades(doc), opt.value)).length
     }));
   }, [unifiedCourses]);
+
+  // Section / Filière options (aligned with #/admin/users + Tronc Commun / Toutes les filières if present) with dynamic counts
+  const sectionFilterOptions: MultiSelectOption[] = useMemo(() => {
+    // Apply chapter filter too when computing faceted counts across all OTHER active filters
+    const baseDocsForCounts =
+      selectedChapters.length === 0
+        ? coursesFilteredWithoutSectionOrChapter
+        : coursesFilteredWithoutSectionOrChapter.filter((c) => {
+            const chapterSet = new Set(selectedChapters.map((ch) => normalizeChapterOrderKey(ch)));
+            return chapterSet.has(normalizeChapterOrderKey(extractDocChapterLabel(c)));
+          });
+
+    const knownValues = new Set(STANDARD_SECTION_OPTIONS.map((o) => o.value));
+    const merged: MultiSelectOption[] = STANDARD_SECTION_OPTIONS.map((opt) => ({
+      value: opt.value,
+      label: opt.label,
+      count: baseDocsForCounts.filter((doc) =>
+        matchesSingleSectionFilter(extractDocSections(doc), opt.value)
+      ).length
+    }));
+
+    // Conditionally append Tronc Commun / Toutes les filières (or other normalized sections) if present in dataset, without duplicates
+    const extraOrder = ["Tronc Commun", "Toutes les filières"];
+    const presentExtraSections = new Set<string>();
+    for (const doc of unifiedCourses) {
+      for (const sec of extractDocSections(doc)) {
+        if (!knownValues.has(sec)) {
+          presentExtraSections.add(sec);
+        }
+      }
+    }
+
+    for (const preferred of extraOrder) {
+      if (presentExtraSections.has(preferred)) {
+        merged.push({
+          value: preferred,
+          label: preferred,
+          count: baseDocsForCounts.filter((doc) =>
+            matchesSingleSectionFilter(extractDocSections(doc), preferred)
+          ).length
+        });
+        presentExtraSections.delete(preferred);
+      }
+    }
+
+    for (const extra of Array.from(presentExtraSections).sort((a, b) => a.localeCompare(b, "fr"))) {
+      merged.push({
+        value: extra,
+        label: extra,
+        count: baseDocsForCounts.filter((doc) =>
+          matchesSingleSectionFilter(extractDocSections(doc), extra)
+        ).length
+      });
+    }
+
+    return merged;
+  }, [unifiedCourses, coursesFilteredWithoutSectionOrChapter, selectedChapters]);
 
   // Category options (aligned with #/admin/nouveau-doc) with counts
   const categoryFilterOptions: MultiSelectOption[] = useMemo(() => {
@@ -977,6 +1191,7 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
   const hasActiveFilters =
     selectedFormats.length > 0 ||
     selectedGrades.length > 0 ||
+    selectedSections.length > 0 ||
     selectedTiers.length > 0 ||
     selectedCategories.length > 0 ||
     selectedPeriods.length > 0 ||
@@ -986,6 +1201,7 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
   const activeFiltersCount =
     selectedFormats.length +
     selectedGrades.length +
+    selectedSections.length +
     selectedTiers.length +
     selectedCategories.length +
     selectedPeriods.length +
@@ -995,6 +1211,7 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
   const clearAllFilters = () => {
     setSelectedFormats([]);
     setSelectedGrades([]);
+    setSelectedSections([]);
     setSelectedTiers([]);
     setSelectedCategories([]);
     setSelectedPeriods([]);
@@ -2027,8 +2244,8 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
           />
         </div>
 
-        {/* Ligne 2 : Niveau Scolaire + Format + Statut d'Accès */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        {/* Ligne 2 : Niveau Scolaire + Filière + Format + Statut d'Accès */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           {/* Niveau Scolaire (aligné strictement sur #/admin/users) */}
           <MultiSelectCheckboxFilter
             id="admin-docs-filter-grade"
@@ -2039,6 +2256,20 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
             selectedValues={selectedGrades}
             onChange={(next) => {
               setSelectedGrades(next);
+              setCourseHistoryPage(1);
+            }}
+          />
+
+          {/* Filière / Section (aligné strictement sur #/admin/users) */}
+          <MultiSelectCheckboxFilter
+            id="admin-docs-filter-section"
+            label="Filière"
+            icon={<Filter size={11} />}
+            placeholder="Toutes les sections"
+            options={sectionFilterOptions}
+            selectedValues={selectedSections}
+            onChange={(next) => {
+              setSelectedSections(next);
               setCourseHistoryPage(1);
             }}
           />
@@ -2124,10 +2355,28 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
                 <button
                   key={`chip-grade-${grade}`}
                   type="button"
-                  onClick={() => setSelectedGrades((prev) => prev.filter((v) => v !== grade))}
+                  onClick={() => {
+                    setSelectedGrades((prev) => prev.filter((v) => v !== grade));
+                    setCourseHistoryPage(1);
+                  }}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-blue-800 dark:text-blue-200 text-[10.5px] font-semibold hover:bg-blue-200/80 transition cursor-pointer !leading-tight"
                 >
                   <span>{grade}</span>
+                  <X size={10} />
+                </button>
+              ))}
+
+              {selectedSections.map((sec) => (
+                <button
+                  key={`chip-section-${sec}`}
+                  type="button"
+                  onClick={() => {
+                    setSelectedSections((prev) => prev.filter((v) => v !== sec));
+                    setCourseHistoryPage(1);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-100 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 text-[10.5px] font-semibold hover:bg-teal-200/80 transition cursor-pointer !leading-tight"
+                >
+                  <span>{sec}</span>
                   <X size={10} />
                 </button>
               ))}
