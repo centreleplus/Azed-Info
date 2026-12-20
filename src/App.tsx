@@ -828,6 +828,7 @@ export default function App() {
   const {
     notifications,
     unreadCount,
+    loading: notificationsLoading,
     markAllRead: handleMarkNotificationsRead,
     deleteOne: handleDeleteOneNotification,
     clearAll: handleClearAllNotifications,
@@ -2494,22 +2495,45 @@ export default function App() {
                 </button>
               )}
 
-              {/* Dynamic Multi-Role Notification Engine */}
+              {/* Dynamic Multi-Role Notification Engine (Student / Admin / Agent) */}
               <NotificationsDropdown
                 userId={currentUser.id}
                 userRole={currentUser.role}
+                variant={
+                  currentUser.role === "admin"
+                    ? "admin"
+                    : currentUser.role === "agent"
+                    ? "agent"
+                    : "student"
+                }
                 notifications={notifications}
+                loading={notificationsLoading}
+                onRefresh={fetchNotifications}
                 onMarkRead={handleMarkNotificationsRead}
                 onClearAll={handleClearAllNotifications}
                 onDeleteOne={handleDeleteOneNotification}
                 onNavigate={(path) => {
                   const cleanPath = path.replace(/^#\/?/, "");
-                  if (cleanPath.startsWith("qcm") || cleanPath.startsWith("quiz")) {
+                  if (cleanPath.startsWith("devoirs")) {
+                    setCurrentTab("devoirs");
+                    window.location.hash = "#/devoirs";
+                  } else if (cleanPath.startsWith("corrections")) {
+                    setCurrentTab("corrections");
+                    window.location.hash = "#/corrections";
+                  } else if (cleanPath.startsWith("revision")) {
+                    setCurrentTab("revision");
+                    window.location.hash = "#/revision";
+                  } else if (cleanPath.startsWith("qcm") || cleanPath.startsWith("quiz")) {
                     setCurrentTab("qcm");
                     window.location.hash = "#/qcm";
                   } else if (cleanPath.startsWith("calendrier") || cleanPath.startsWith("calendar")) {
-                    setCurrentTab("calendrier");
-                    window.location.hash = "#/calendrier";
+                    if (currentUser?.role === "admin") {
+                      setAdminSubTab("calendar");
+                      setCurrentTab("admin");
+                    } else {
+                      setCurrentTab("calendrier");
+                      window.location.hash = "#/calendrier";
+                    }
                   } else if (cleanPath.startsWith("cours") || cleanPath.startsWith("student/courses")) {
                     setCurrentTab("cours");
                     window.location.hash = "#/student/courses";
@@ -2522,6 +2546,12 @@ export default function App() {
                   } else if (cleanPath.startsWith("shop") || cleanPath.startsWith("boutique")) {
                     setCurrentTab("shop");
                     window.location.hash = "#/shop";
+                  } else if (cleanPath.startsWith("admin") && currentUser?.role === "admin") {
+                    setCurrentTab("admin");
+                    window.location.hash = `#/${cleanPath}`;
+                  } else if (cleanPath.startsWith("agent") && currentUser?.role === "agent") {
+                    setCurrentTab("agent");
+                    window.location.hash = `#/${cleanPath}`;
                   } else if (path.startsWith("#")) {
                     window.location.hash = path;
                   } else {

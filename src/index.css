@@ -899,8 +899,103 @@ html.dark .shimmer-block::after {
   }
 }
 
+/* =========================================
+   NOTIFICATION CENTER SCOPED TYPOGRAPHY & LAYOUT
+   Neutralizes global !important base overrides only inside the notification popover
+   ========================================= */
+.azed-notif-center,
+.azed-notif-center *,
+.azed-notif-center *::before,
+.azed-notif-center *::after {
+  line-height: 1.4 !important;
+}
 
+.azed-notif-center div,
+.azed-notif-center section,
+.azed-notif-center article,
+.azed-notif-center header,
+.azed-notif-center footer {
+  min-height: 0;
+}
 
+.azed-notif-center h3 {
+  font-size: 0.875rem !important;
+  font-weight: 600 !important;
+  color: #0f172a !important;
+  line-height: 1.3 !important;
+  letter-spacing: -0.01em !important;
+}
 
+.azed-notif-center h4 {
+  font-size: 0.8125rem !important;
+  line-height: 1.35 !important;
+  color: #0f172a !important;
+}
 
+.azed-notif-center p {
+  font-size: 0.75rem !important;
+  line-height: 1.45 !important;
+  color: #475569 !important;
+}
 
+.azed-notif-center button {
+  font-size: 0.75rem !important;
+  line-height: 1.3 !important;
+}
+
+.azed-notif-center .notif-title-read {
+  font-weight: 500 !important;
+  color: #334155 !important;
+}
+
+.azed-notif-center .notif-title-unread {
+  font-weight: 600 !important;
+  color: #0f172a !important;
+}
+
+.azed-notif-center .notif-subtext {
+  font-size: 0.6875rem !important;
+  color: #64748b !important;
+}
+
+.azed-notif-center .notif-unread-tint {
+  background-color: rgba(236, 253, 245, 0.55) !important;
+}
+
+.azed-notif-center .notif-unread-tint:hover {
+  background-color: rgba(209, 250, 229, 0.55) !important;
+}
+
+html.dark .azed-notif-center h3,
+html.dark .azed-notif-center h4,
+html.dark .azed-notif-center .notif-title-unread {
+  color: #f8fafc !important;
+}
+
+html.dark .azed-notif-center .notif-title-read {
+  color: #cbd5e1 !important;
+}
+
+html.dark .azed-notif-center p {
+  color: #94a3b8 !important;
+}
+
+html.dark .azed-notif-center .notif-subtext {
+  color: #94a3b8 !important;
+}
+
+html.dark .azed-notif-center .notif-unread-tint {
+  background-color: rgba(6, 78, 59, 0.24) !important;
+}
+
+html.dark .azed-notif-center .notif-unread-tint:hover {
+  background-color: rgba(6, 78, 59, 0.36) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .azed-notif-center,
+  .azed-notif-center * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
