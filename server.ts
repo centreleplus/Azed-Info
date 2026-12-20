@@ -8390,12 +8390,18 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
 
   function formatTrimesterLabel(trim: string = ""): string {
     if (!trim) return "1er Trimestre";
-    const norm = trim.toLowerCase();
-    if (norm === "1ere trimestre" || norm.includes("1er") || norm.includes("1ere") || norm === "1") return "1er Trimestre";
-    if (norm === "2eme trimestre" || norm.includes("2eme") || norm.includes("2ème") || norm === "2") return "2ème Trimestre";
-    if (norm === "3eme trimestre" || norm.includes("3eme") || norm.includes("3ème") || norm === "3") return "3ème Trimestre";
+    const norm = String(trim)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+    if (norm === "1ere trimestre" || norm.includes("1er") || norm.includes("1ere") || norm === "1" || norm === "t1") return "1er Trimestre";
+    if (norm === "2eme trimestre" || norm.includes("2eme") || norm.includes("2e") || norm === "2" || norm === "t2") return "2ème Trimestre";
+    if (norm === "3eme trimestre" || norm.includes("3eme") || norm.includes("3e") || norm === "3" || norm === "t3") return "3ème Trimestre";
+    if (norm.includes("enonce")) return "Énoncé Live";
+    if (norm.includes("enregistre") || norm.includes("replay")) return "Live Enregistré";
     if (norm.includes("revision")) return "Période Révision";
-    return trim;
+    return String(trim).trim();
   }
 
   function enrichCourseWithMetadata(doc: any): any {

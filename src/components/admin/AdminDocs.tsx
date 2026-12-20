@@ -31,6 +31,7 @@ import { getCategoryStyle, getCategoryDisplayName } from "../DocumentManagementC
 import { StudentBadgeView } from "../StudentBadgeView";
 import { DynamicPagination } from "../DynamicPagination";
 import { MultiSelectCheckboxFilter, MultiSelectOption } from "./MultiSelectCheckboxFilter";
+import { EditDocumentModal, CleanDocumentUpdatePayload } from "../EditDocumentModal";
 import { normalizePackName } from "../../constants/packages";
 import { compareFifoAscending } from "../../utils/documentFilter";
 import {
@@ -405,14 +406,17 @@ function buildPublicationDoc(c: CourseItem): BuiltPublicationDoc {
   };
 }
 
-function getCurrentAdminHeaders(): Record<string, string> {
+function getCurrentAdminHeaders(includeJsonContentType: boolean = true): Record<string, string> {
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
     "x-user-role": "admin"
   };
+  if (includeJsonContentType) {
+    headers["Content-Type"] = "application/json";
+  }
   try {
     const rawUser =
       localStorage.getItem("zed_current_user") ||
+      localStorage.getItem("zed_user") ||
       localStorage.getItem("currentUser") ||
       localStorage.getItem("user");
     if (rawUser) {
@@ -457,6 +461,7 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
   const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
 
   const [courseHistoryPage, setCourseHistoryPage] = useState(1);
+  const [docToEdit, setDocToEdit] = useState<CourseItem | null>(null);
   const [docToDelete, setDocToDelete] = useState<any>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [isSavingOrder, setIsSavingOrder] = useState(false);
@@ -495,6 +500,7 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
   } | null>(null);
   const activeDragRef = useRef<ActiveDragState | null>(null);
   const reorderInFlightRef = useRef(false);
+  const saveInFlightRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback(
@@ -525,7 +531,7 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
     let isMounted = true;
 
     const fetchServerAuthoritativeDocs = async () => {
-      if (reorderInFlightRef.current) return;
+      if (reorderInFlightRef.current || saveInFlightRef.current) return;
       try {
         const res = await fetch("/api/admin/documents", { cache: "no-store" });
         if (!res.ok) return;
@@ -537,7 +543,7 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
           : Array.isArray(data)
           ? data
           : [];
-        if (!isMounted || reorderInFlightRef.current) return;
+        if (!isMounted || reorderInFlightRef.current || saveInFlightRef.current) return;
         const deletedIds = getDeletedDocumentIds();
         const mergedList = mergeAndPersistDocuments(serverList)
           .filter((doc: any) => doc && doc.id && !deletedIds.has(String(doc.id)))
@@ -552,7 +558,7 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
     };
 
     const syncFromStorageAndEvent = (e?: any) => {
-      if (reorderInFlightRef.current) return;
+      if (reorderInFlightRef.current || saveInFlightRef.current) return;
       const detail = e?.detail || e?.data;
       const evtType = String(detail?.type || "").toUpperCase();
 
@@ -1430,21 +1436,185 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
     }
   };
 
-  const handleEditDocument = (courseObj: CourseItem) => {
-    try {
-      localStorage.setItem("zed_editing_doc", JSON.stringify(courseObj));
-      localStorage.setItem("zed_editing_doc_id", String(courseObj.id));
-      sessionStorage.setItem("edit_course_data", JSON.stringify(courseObj));
-    } catch {
-      // Ignore storage quota errors
-    }
-
-    if (onEditCourse) {
-      onEditCourse(courseObj);
-    } else {
-      window.location.hash = "#/admin/nouveau-doc";
-    }
+  const handleEditDocument = (rawCourse: CourseItem) => {
+    // Open EditDocumentModal directly with the clean raw course record (never a computed UI spread)
+    setDocToEdit(rawCourse);
   };
+
+  const handleSaveEditedDocument = useCallback(
+    async (
+      docId: string,
+      cleanPayload: CleanDocumentUpdatePayload,
+      replacementFile: File | null
+    ) => {
+      const previousDocs: CourseItem[] = [...unifiedCourses];
+      const existingDoc = previousDocs.find(
+        (c) => String(c.id) === docId || String((c as any)._id) === docId
+      );
+
+      // Build optimistic record preserving untouched fileUrl, downloadsCount, displayOrder, createdAt
+      const optimisticDoc: CourseItem = normalizeUploadedDocumentMetadata({
+        ...(existingDoc || { id: docId }),
+        ...cleanPayload,
+        id: String(existingDoc?.id || docId),
+        fileUrl: existingDoc?.fileUrl || (existingDoc as any)?.videoUrl || "",
+        videoUrl: (existingDoc as any)?.videoUrl || existingDoc?.fileUrl || "",
+        fileName: replacementFile?.name || existingDoc?.fileName || existingDoc?.attachmentName || "",
+        attachmentName: replacementFile?.name || existingDoc?.attachmentName || existingDoc?.fileName || "",
+        displayOrder:
+          typeof existingDoc?.displayOrder === "number"
+            ? existingDoc.displayOrder
+            : cleanPayload.displayOrder,
+        sortOrder:
+          typeof existingDoc?.sortOrder === "number"
+            ? existingDoc.sortOrder
+            : cleanPayload.displayOrder,
+        createdAt: existingDoc?.createdAt || existingDoc?.metadata?.uploadedAt,
+        metadata: {
+          ...(existingDoc?.metadata || {}),
+          uploadedAt: existingDoc?.metadata?.uploadedAt || existingDoc?.createdAt || new Date().toISOString(),
+          downloadsCount:
+            typeof existingDoc?.metadata?.downloadsCount === "number"
+              ? existingDoc.metadata.downloadsCount
+              : typeof (existingDoc as any)?.downloadsCount === "number"
+              ? (existingDoc as any).downloadsCount
+              : 0
+        }
+      }) as CourseItem;
+
+      const applyListUpdate = (targetDoc: CourseItem, sourceList: CourseItem[]): CourseItem[] => {
+        const replaced = sourceList.map((item) =>
+          String(item.id) === docId || String((item as any)._id) === docId ? targetDoc : item
+        );
+        return replaced.sort(compareFifoAscending);
+      };
+
+      const optimisticList = applyListUpdate(optimisticDoc, previousDocs);
+      saveInFlightRef.current = true;
+      setStoredAdminDocs(optimisticList);
+      if (setCourses) {
+        setCourses(optimisticList);
+      }
+
+      try {
+        let res: Response;
+        if (replacementFile) {
+          const formData = new FormData();
+          formData.append("file", replacementFile);
+          formData.append("hasFile", "true");
+          formData.append("fileName", replacementFile.name);
+          formData.append("attachmentName", replacementFile.name);
+          formData.append("payload", JSON.stringify(cleanPayload));
+
+          res = await fetch(`/api/documents/${encodeURIComponent(docId)}`, {
+            method: "PATCH",
+            headers: getCurrentAdminHeaders(false),
+            body: formData
+          });
+        } else {
+          res = await fetch(`/api/documents/${encodeURIComponent(docId)}`, {
+            method: "PATCH",
+            headers: getCurrentAdminHeaders(true),
+            body: JSON.stringify(cleanPayload)
+          });
+        }
+
+        const rawText = await res.text();
+        let parsed: any = null;
+        if (rawText) {
+          try {
+            parsed = JSON.parse(rawText);
+          } catch {
+            parsed = null;
+          }
+        }
+
+        if (!res.ok) {
+          const errMessage =
+            parsed?.error ||
+            parsed?.message ||
+            (res.status === 404
+              ? "Document introuvable sur le serveur (404)."
+              : res.status === 403
+              ? "Droits administrateur requis pour modifier ce document (403)."
+              : res.status === 415
+              ? "Type de contenu ou fichier non pris en charge par le serveur (415)."
+              : `Échec de la mise à jour serveur (HTTP ${res.status}).`);
+          throw new Error(errMessage);
+        }
+
+        if (!parsed || typeof parsed !== "object") {
+          throw new Error("Réponse invalide ou vide reçue du serveur.");
+        }
+
+        const serverDocRaw = parsed.document || parsed;
+        const confirmedDoc = normalizeUploadedDocumentMetadata(serverDocRaw) as CourseItem;
+
+        // Persist confirmed authoritative record locally and globally
+        saveDocument(confirmedDoc, true);
+        saveGlobalDocument(confirmedDoc);
+        clearStudentSessionCache();
+
+        const confirmedList = applyListUpdate(confirmedDoc, previousDocs);
+        setStoredAdminDocs(confirmedList);
+        if (setCourses) {
+          setCourses(confirmedList);
+        }
+
+        try {
+          window.dispatchEvent(
+            new CustomEvent("realtime-event", {
+              detail: {
+                type: "DOCUMENT_UPDATED",
+                id: confirmedDoc.id,
+                payload: confirmedDoc,
+                document: confirmedDoc,
+                doc: confirmedDoc
+              }
+            })
+          );
+          window.dispatchEvent(
+            new CustomEvent("zed-documents-updated", {
+              detail: {
+                type: "DOCUMENT_UPDATED",
+                id: confirmedDoc.id,
+                payload: confirmedDoc,
+                document: confirmedDoc
+              }
+            })
+          );
+          const bc = new BroadcastChannel("azed_docs_sync");
+          bc.postMessage({
+            type: "DOCUMENT_UPDATED",
+            id: confirmedDoc.id,
+            payload: confirmedDoc,
+            document: confirmedDoc,
+            doc: confirmedDoc
+          });
+          bc.close();
+        } catch {
+          // Ignore BroadcastChannel / CustomEvent errors
+        }
+
+        setLiveAnnouncement(`Document « ${confirmedDoc.title} » mis à jour et synchronisé avec les élèves.`);
+        showToast("Document mis à jour et synchronisé avec les élèves", "success");
+        return confirmedDoc;
+      } catch (err: any) {
+        // Full rollback to exact previous state on any failure
+        setStoredAdminDocs(previousDocs);
+        if (setCourses) {
+          setCourses(previousDocs);
+        }
+        const message =
+          err?.message || "Erreur réseau : impossible d'enregistrer les modifications.";
+        showToast(message, "error");
+        throw new Error(message);
+      } finally {
+        saveInFlightRef.current = false;
+      }
+    },
+    [unifiedCourses, setCourses, showToast]
+  );
 
   const renderCardInner = (
     pubDoc: BuiltPublicationDoc,
@@ -1666,10 +1836,11 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
                 type="button"
                 data-no-drag="true"
                 onClick={(e) => {
+                  e.preventDefault();
                   e.stopPropagation();
-                  handleEditDocument({ ...pubDoc.raw, ...pubDoc } as any);
+                  handleEditDocument(pubDoc.raw);
                 }}
-                aria-label="Modifier"
+                aria-label={`Modifier ${pubDoc.title}`}
                 title="Modifier"
                 className="w-8 h-8 inline-flex items-center justify-center rounded-lg text-blue-600 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 border border-blue-200 dark:border-blue-800/70 transition-colors cursor-pointer shrink-0"
               >
@@ -2267,6 +2438,15 @@ export const AdminDocs: React.FC<AdminDocsProps> = ({
           onPageChange={setCourseHistoryPage}
         />
       )}
+
+      {/* Modale d'édition globale avec sauvegarde persistante et synchro temps réel */}
+      <EditDocumentModal
+        isOpen={Boolean(docToEdit)}
+        doc={docToEdit}
+        availableChapters={chapterFilterOptions.map((opt) => opt.label)}
+        onClose={() => setDocToEdit(null)}
+        onSubmitSave={handleSaveEditedDocument}
+      />
 
       {/* Modale de confirmation avant suppression définitive */}
       {docToDelete && (
