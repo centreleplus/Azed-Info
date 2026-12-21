@@ -601,7 +601,10 @@ export default function CorrectionView({
                       </span>
                     </div>
 
-                    <h3 className="font-bold text-gray-900 dark:text-white text-xs mt-2 line-clamp-2 leading-tight">
+                    <h3
+                      title={exercise.title}
+                      className="font-bold text-gray-900 dark:text-white text-xs mt-2 line-clamp-2 leading-tight min-h-[2rem]"
+                    >
                       {exercise.title}
                     </h3>
                   </div>

@@ -138,15 +138,12 @@ export default function ResourceCard({
         </div>
       </div>
 
-      <h3 className="font-bold text-gray-900 dark:text-white text-xs mt-2.5 line-clamp-2 leading-tight">
+      <h3
+        title={item.title}
+        className="font-bold text-gray-900 dark:text-white text-xs mt-2.5 line-clamp-2 leading-tight min-h-[2rem]"
+      >
         {item.title}
       </h3>
-
-      {item.description && (
-        <p className="text-[11px] text-gray-700 dark:text-gray-200 font-medium mt-1 line-clamp-2 leading-relaxed">
-          {item.description}
-        </p>
-      )}
         </div>
 
       {/* Footer bar with metadata & action buttons */}

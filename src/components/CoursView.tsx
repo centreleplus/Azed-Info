@@ -557,25 +557,11 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
             const fileType = mediaInfo.extension;
             const resolvedCourseUrl = getFileAccessUrl(course);
 
-            // Dynamic CMS configuration for the Recursivité course card
-            const isRecursivite = course.title.toLowerCase().includes("récursivité");
-            const hasCustomCardConfig = isRecursivite && studentUpdatesConfig?.courseCard;
-            const config = hasCustomCardConfig ? studentUpdatesConfig.courseCard : null;
-
-            const cardStyle = config ? {
-              color: config.textColor,
-              backgroundColor: config.backgroundColor,
-              borderColor: config.borderColor,
-              borderWidth: config.borderWidth === "border-0" ? "0px" : config.borderWidth === "border-2" ? "2px" : config.borderWidth === "border-4" ? "4px" : "1px",
-              fontFamily: config.fontFamily === "Inter" ? '"Inter", sans-serif' : config.fontFamily === "Poppins" ? '"Poppins", sans-serif' : config.fontFamily === "Roboto" ? '"Roboto", sans-serif' : config.fontFamily === "Playfair Display" ? '"Playfair Display", serif' : '"JetBrains Mono", monospace'
-            } : {};
-
             return (
               <div
                 key={course.id}
-                className={`course-card student-card-bg border rounded-2xl overflow-hidden hover:border-slate-350 dark:hover:border-slate-500 transition-all duration-300 relative group`}
+                className="course-card student-card-bg border border-[#E5E7EB] dark:border-slate-700 rounded-2xl overflow-hidden hover:border-slate-350 dark:hover:border-slate-500 transition-all duration-300 relative group flex flex-col"
                 style={{
-                  ...cardStyle,
                   backgroundImage: "url('/hexagon-pattern.jpg')",
                   backgroundSize: "cover",
                   backgroundPosition: "center",
@@ -585,29 +571,22 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
                 <div className="p-5 flex-1 flex flex-col justify-between space-y-4 bg-white/30 backdrop-blur-[1px] dark:bg-slate-900/40 h-full">
                   <div>
                     <div className="flex justify-between items-center text-xs text-gray-500 mb-1">
-                      <span className="font-bold text-gray-800 dark:text-gray-200 uppercase tracking-widest text-[10px]">{course.module}</span>
+                      <span
+                        className="font-bold text-gray-800 dark:text-gray-200 uppercase tracking-widest text-[10px] truncate"
+                        title={course.module || "Général"}
+                      >
+                        {course.module || "Général"}
+                      </span>
                     </div>
 
-                    {config?.imageUrl && (
-                      <div className="mb-3 rounded-lg overflow-hidden h-28 border border-slate-100 bg-slate-50">
-                        <img src={config.imageUrl} className="w-full h-full object-cover" alt="Syllabus" referrerPolicy="no-referrer" />
-                      </div>
-                    )}
-
-                    <h3 
-                      className={`font-semibold leading-snug transition-colors text-slate-800 dark:text-white ${config ? config.fontSize : "text-base"}`}
-                      style={{ textAlign: config?.alignLeft === false ? "right" : config?.alignLeft === true ? "left" : undefined }}
+                    <h3
+                      title={course.title}
+                      className="font-semibold leading-snug transition-colors text-slate-800 dark:text-white text-base line-clamp-2 min-h-[2.75rem]"
                     >
-                      {config ? config.title : course.title}
+                      {course.title}
                     </h3>
-                    
-                    {config?.paragraph && (
-                      <p className="text-xs opacity-80 mt-1" style={{ textAlign: config.alignLeft === false ? "right" : "left" }}>
-                        {config.paragraph}
-                      </p>
-                    )}
-                    
-                    <div className="pt-2 flex flex-wrap gap-1.5">
+
+                    <div className="pt-2 flex flex-wrap gap-1.5 min-h-[24px]">
                       {course.isPremium && (
                         <span className="text-[9px] font-semibold text-[#EF4444] bg-[#EF4444]/5 px-2 py-0.5 rounded">
                           Premium
@@ -616,7 +595,7 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-[#E5E7EB] flex items-center justify-between text-xs" style={{ borderColor: config?.borderColor }}>
+                  <div className="pt-3 border-t border-[#E5E7EB] flex items-center justify-between text-xs">
                     {isLocked ? (
                       <div className="flex items-center gap-1 text-[#EF4444] font-medium">
                         <Lock size={12} />

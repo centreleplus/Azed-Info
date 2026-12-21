@@ -387,22 +387,49 @@ export function verifyDocumentIntegrity(doc: any, context: string = "Document"):
 }
 
 /**
+ * Parasitic rich-card fields stripped at client ingestion so all student cards
+ * render with the standardized minimalist template (without mutating DB files or viewer fields).
+ */
+const STRIPPED_CARD_MEDIA_KEYS = [
+  "thumbnail",
+  "thumbnailUrl",
+  "imageUrl",
+  "cover",
+  "coverUrl",
+  "banner",
+  "bannerUrl",
+  "subtitle",
+  "subTitle",
+  "paragraph",
+  "cardConfig",
+  "courseCard"
+] as const;
+
+/**
  * Preserves and hydrates a full DocumentDTO without mutating its extension,
- * mimeType, fileUrl, displayOrder, badges, or academic targeting.
+ * mimeType, fileUrl, displayOrder, badges, or academic targeting, while
+ * cleaning parasitic rich-card display fields at ingestion.
  */
 export function normalizeDocumentDTO<T extends Record<string, any>>(raw: T): T & DocumentDTO {
   if (!raw || typeof raw !== "object") return raw as T & DocumentDTO;
 
-  const docId = String(raw.id || raw._id || Date.now());
-  const media = resolveDocumentMediaInfo(raw);
+  const cleanRaw: Record<string, any> = { ...raw };
+  for (const key of STRIPPED_CARD_MEDIA_KEYS) {
+    if (key in cleanRaw) {
+      delete cleanRaw[key];
+    }
+  }
 
-  const rawFileName = String(raw.attachmentName || raw.fileName || raw.filename || "").trim();
+  const docId = String(cleanRaw.id || cleanRaw._id || Date.now());
+  const media = resolveDocumentMediaInfo(cleanRaw);
+
+  const rawFileName = String(cleanRaw.attachmentName || cleanRaw.fileName || cleanRaw.filename || "").trim();
   let resolvedFileName = rawFileName;
   if (!resolvedFileName && media.storageKey) {
     resolvedFileName = media.storageKey;
   }
   if (!resolvedFileName) {
-    const safeTitle = String(raw.title || "document")
+    const safeTitle = String(cleanRaw.title || "document")
       .trim()
       .slice(0, 80);
     resolvedFileName = `${safeTitle}.${media.extension}`;
@@ -411,40 +438,40 @@ export function normalizeDocumentDTO<T extends Record<string, any>>(raw: T): T &
   }
 
   const levelsList: string[] =
-    Array.isArray(raw.target?.gradeLevels) && raw.target.gradeLevels.length > 0
-      ? raw.target.gradeLevels.map((g: any) => String(g).trim()).filter(Boolean)
-      : Array.isArray(raw.levels) && raw.levels.length > 0
-      ? raw.levels.map((g: any) => String(g).trim()).filter(Boolean)
-      : raw.grade
-      ? String(raw.grade).split(",").map((s: string) => s.trim()).filter(Boolean)
+    Array.isArray(cleanRaw.target?.gradeLevels) && cleanRaw.target.gradeLevels.length > 0
+      ? cleanRaw.target.gradeLevels.map((g: any) => String(g).trim()).filter(Boolean)
+      : Array.isArray(cleanRaw.levels) && cleanRaw.levels.length > 0
+      ? cleanRaw.levels.map((g: any) => String(g).trim()).filter(Boolean)
+      : cleanRaw.grade
+      ? String(cleanRaw.grade).split(",").map((s: string) => s.trim()).filter(Boolean)
       : ["Tous les niveaux"];
 
   const streamsList: string[] =
-    Array.isArray(raw.target?.streams) && raw.target.streams.length > 0
-      ? raw.target.streams.map((s: any) => String(s).trim()).filter(Boolean)
-      : Array.isArray(raw.streams) && raw.streams.length > 0
-      ? raw.streams.map((s: any) => String(s).trim()).filter(Boolean)
-      : Array.isArray(raw.filieres) && raw.filieres.length > 0
-      ? raw.filieres.map((s: any) => String(s).trim()).filter(Boolean)
-      : raw.section || raw.stream || raw.filiere
-      ? String(raw.section || raw.stream || raw.filiere)
+    Array.isArray(cleanRaw.target?.streams) && cleanRaw.target.streams.length > 0
+      ? cleanRaw.target.streams.map((s: any) => String(s).trim()).filter(Boolean)
+      : Array.isArray(cleanRaw.streams) && cleanRaw.streams.length > 0
+      ? cleanRaw.streams.map((s: any) => String(s).trim()).filter(Boolean)
+      : Array.isArray(cleanRaw.filieres) && cleanRaw.filieres.length > 0
+      ? cleanRaw.filieres.map((s: any) => String(s).trim()).filter(Boolean)
+      : cleanRaw.section || cleanRaw.stream || cleanRaw.filiere
+      ? String(cleanRaw.section || cleanRaw.stream || cleanRaw.filiere)
           .split(",")
           .map((s: string) => s.trim())
           .filter(Boolean)
       : ["Toutes les filières"];
 
   const rawBadgesList: string[] =
-    Array.isArray(raw.allowedBadges) && raw.allowedBadges.length > 0
-      ? raw.allowedBadges
-      : Array.isArray(raw.allowedTiers) && raw.allowedTiers.length > 0
-      ? raw.allowedTiers
-      : Array.isArray(raw.target?.userCategories) && raw.target.userCategories.length > 0
-      ? raw.target.userCategories
-      : Array.isArray(raw.targetTiers) && raw.targetTiers.length > 0
-      ? raw.targetTiers
-      : Array.isArray(raw.badges) && raw.badges.length > 0
-      ? raw.badges
-      : raw.isPremium
+    Array.isArray(cleanRaw.allowedBadges) && cleanRaw.allowedBadges.length > 0
+      ? cleanRaw.allowedBadges
+      : Array.isArray(cleanRaw.allowedTiers) && cleanRaw.allowedTiers.length > 0
+      ? cleanRaw.allowedTiers
+      : Array.isArray(cleanRaw.target?.userCategories) && cleanRaw.target.userCategories.length > 0
+      ? cleanRaw.target.userCategories
+      : Array.isArray(cleanRaw.targetTiers) && cleanRaw.targetTiers.length > 0
+      ? cleanRaw.targetTiers
+      : Array.isArray(cleanRaw.badges) && cleanRaw.badges.length > 0
+      ? cleanRaw.badges
+      : cleanRaw.isPremium
       ? ["ESSENTIEL"]
       : ["FREEMIUM"];
 
@@ -453,33 +480,33 @@ export function normalizeDocumentDTO<T extends Record<string, any>>(raw: T): T &
   );
   if (badgesList.length === 0) badgesList.push("FREEMIUM");
 
-  const resolvedModule = String(raw.module || raw.chapterTitle || raw.chapter || "Général").trim() || "Général";
-  const resolvedTrimester = String(raw.trimester || raw.trimestre || raw.submenu || raw.subMenu || "1er Trimestre").trim();
-  const resolvedCategory = String(raw.category || raw.contentType || "Fiches & cours").trim();
+  const resolvedModule = String(cleanRaw.module || cleanRaw.chapterTitle || cleanRaw.chapter || "Général").trim() || "Général";
+  const resolvedTrimester = String(cleanRaw.trimester || cleanRaw.trimestre || cleanRaw.submenu || cleanRaw.subMenu || "1er Trimestre").trim();
+  const resolvedCategory = String(cleanRaw.category || cleanRaw.contentType || "Fiches & cours").trim();
   const preservedDownloads =
-    typeof raw.metadata?.downloadsCount === "number"
-      ? raw.metadata.downloadsCount
-      : typeof raw.downloadsCount === "number"
-      ? raw.downloadsCount
+    typeof cleanRaw.metadata?.downloadsCount === "number"
+      ? cleanRaw.metadata.downloadsCount
+      : typeof cleanRaw.downloadsCount === "number"
+      ? cleanRaw.downloadsCount
       : 0;
 
   const displayOrder =
-    typeof raw.displayOrder === "number" && Number.isFinite(raw.displayOrder)
-      ? raw.displayOrder
-      : typeof raw.sortOrder === "number" && Number.isFinite(raw.sortOrder)
-      ? raw.sortOrder
+    typeof cleanRaw.displayOrder === "number" && Number.isFinite(cleanRaw.displayOrder)
+      ? cleanRaw.displayOrder
+      : typeof cleanRaw.sortOrder === "number" && Number.isFinite(cleanRaw.sortOrder)
+      ? cleanRaw.sortOrder
       : undefined;
 
   const isPremium =
-    typeof raw.isPremium === "boolean"
-      ? raw.isPremium
+    typeof cleanRaw.isPremium === "boolean"
+      ? cleanRaw.isPremium
       : !badgesList.includes("FREEMIUM");
 
   const normalized: any = {
-    ...raw,
+    ...cleanRaw,
     id: docId,
-    _id: String(raw._id || docId),
-    title: String(raw.title || "Document sans titre").trim(),
+    _id: String(cleanRaw._id || docId),
+    title: String(cleanRaw.title || "Document sans titre").trim(),
     fileUrl: media.fileUrl,
     file_url: media.fileUrl,
     videoUrl: media.fileUrl,
@@ -494,13 +521,13 @@ export function normalizeDocumentDTO<T extends Record<string, any>>(raw: T): T &
     mimeType: media.mimeType,
     storageKey: media.storageKey,
     category: resolvedCategory,
-    contentType: raw.contentType || resolvedCategory,
+    contentType: cleanRaw.contentType || resolvedCategory,
     trimester: resolvedTrimester,
-    trimestre: raw.trimestre || resolvedTrimester,
-    submenu: raw.submenu || resolvedTrimester,
+    trimestre: cleanRaw.trimestre || resolvedTrimester,
+    submenu: cleanRaw.submenu || resolvedTrimester,
     module: resolvedModule,
-    chapterTitle: raw.chapterTitle || resolvedModule,
-    chapter: raw.chapter || resolvedModule,
+    chapterTitle: cleanRaw.chapterTitle || resolvedModule,
+    chapter: cleanRaw.chapter || resolvedModule,
     levels: levelsList,
     grade: levelsList.join(", "),
     level: levelsList.join(", "),
@@ -517,17 +544,17 @@ export function normalizeDocumentDTO<T extends Record<string, any>>(raw: T): T &
     tiers: badgesList,
     targetAudience: badgesList,
     isPremium,
-    accessType: raw.accessType || (isPremium ? "Premium" : "Gratuit"),
+    accessType: cleanRaw.accessType || (isPremium ? "Premium" : "Gratuit"),
     target: {
-      ...(raw.target || {}),
+      ...(cleanRaw.target || {}),
       gradeLevels: levelsList,
       streams: streamsList,
       userCategories: badgesList
     },
     downloadsCount: preservedDownloads,
     metadata: {
-      ...(raw.metadata || {}),
-      uploadedAt: raw.metadata?.uploadedAt || raw.createdAt || new Date().toISOString(),
+      ...(cleanRaw.metadata || {}),
+      uploadedAt: cleanRaw.metadata?.uploadedAt || cleanRaw.createdAt || new Date().toISOString(),
       downloadsCount: preservedDownloads
     }
   };
@@ -539,3 +566,4 @@ export function normalizeDocumentDTO<T extends Record<string, any>>(raw: T): T &
 
   return normalized as T & DocumentDTO;
 }
+
