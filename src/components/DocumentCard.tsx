@@ -1,6 +1,7 @@
 import React from "react";
 import { FileText, Eye, Edit, Trash2, ExternalLink, PlayCircle, Terminal, Image as ImageIcon } from "lucide-react";
 import { getActionButtonLabel } from "../lib/buttonUtils";
+import { resolveDocumentMediaInfo } from "../utils/documentAccess";
 import { PublicationDocument } from "../types";
 import { BADGE_COLORS } from "../constants/packages";
 import { normalizeBadgeName } from "../config/badges";
@@ -48,8 +49,9 @@ export const DocumentCard: React.FC<DocumentCardProps> = (props) => {
     if (onOpen) onOpen(item);
   };
 
-  const fileType = item.fileType || item.format || (item.filename?.split(".").pop()) || "pdf";
-  const buttonInfo = getActionButtonLabel(fileType, item.filename, item);
+  const mediaInfo = resolveDocumentMediaInfo(item);
+  const fileType = mediaInfo.extension || item.fileType || item.fileFormat || item.format || "pdf";
+  const buttonInfo = getActionButtonLabel(fileType, item.filename || item.fileName || item.attachmentName, item);
 
   return (
     <div 

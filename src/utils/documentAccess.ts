@@ -31,6 +31,23 @@ import {
   getGlobalCustomChapters,
   saveGlobalCustomChapter
 } from "./documentStorage";
+import {
+  resolveDocumentMediaInfo,
+  normalizeDocumentDTO,
+  verifyDocumentIntegrity,
+  isSafePermanentUrl,
+  DocumentDTO,
+  DocumentMediaInfo
+} from "./documentNormalizer";
+
+export {
+  resolveDocumentMediaInfo,
+  normalizeDocumentDTO,
+  verifyDocumentIntegrity,
+  isSafePermanentUrl,
+  type DocumentDTO,
+  type DocumentMediaInfo
+};
 
 export {
   USER_RANK,
@@ -408,114 +425,31 @@ export function base64ToBlobUrl(dataUrl: string, defaultMime: string = "applicat
 export function normalizeUploadedDocumentMetadata(payload: any): any {
   if (!payload || typeof payload !== "object") return payload;
   const nowIso = new Date().toISOString();
-  const docId = String(payload.id || payload._id || Date.now());
-  const rawFormat = String(payload.fileFormat || payload.fileType || "pdf").toLowerCase().trim().replace(/^\./, "");
-  const cleanAttachmentName = payload.attachmentName
-    ? sanitizeDocumentFileName(payload.attachmentName, rawFormat || "pdf")
-    : payload.fileName
-    ? sanitizeDocumentFileName(payload.fileName, rawFormat || "pdf")
-    : sanitizeDocumentFileName(payload.title || "document", rawFormat || "pdf");
+  const dto = normalizeDocumentDTO(payload);
 
   const rawTrim = String(payload.trimestre || payload.trimester || payload.submenu || "1er Trimestre").trim();
+  const lowerTrim = rawTrim.toLowerCase();
   const canonicalTrim =
-    rawTrim.toLowerCase() === "correction" || rawTrim.toLowerCase() === "enonce" || rawTrim.toLowerCase() === "énoncé"
+    lowerTrim === "correction" || lowerTrim === "enonce" || lowerTrim === "énoncé"
+      ? "Live Enregistré"
+      : lowerTrim.includes("enonce") || lowerTrim.includes("énoncé")
+      ? "Énoncé Live"
+      : lowerTrim.includes("enregistre") || lowerTrim.includes("enregistré") || lowerTrim.includes("replay")
       ? "Live Enregistré"
       : normalizeCanonicalTrimester(rawTrim);
 
   const rawFileData = typeof payload.fileData === "string" && payload.fileData.trim() ? payload.fileData.trim() : "";
-  const cleanUrlCandidate = (u: any): string =>
-    typeof u === "string" && u.trim() && !u.trim().startsWith("blob:") && !u.trim().startsWith("data:") && !u.trim().startsWith("#idb-")
-      ? u.trim()
-      : "";
-
-  const candidates = [
-    cleanUrlCandidate(payload.fileUrl),
-    cleanUrlCandidate(payload.file_url),
-    cleanUrlCandidate(payload.videoUrl),
-    cleanUrlCandidate(payload.supportUrl),
-    cleanUrlCandidate(payload.support_url),
-    cleanUrlCandidate(payload.pdfUrl),
-    cleanUrlCandidate(payload.url)
-  ].filter(Boolean);
-
-  const uploadedUrl = candidates.find((c) => c.startsWith("/uploads/"));
-  const nonGenericApiUrl = candidates.find((c) => !c.startsWith("/api/courses/pdf/"));
-  const resolvedFileUrl = uploadedUrl || nonGenericApiUrl || candidates[0] || "";
-
-  const levelsList = Array.isArray(payload.target?.gradeLevels) && payload.target.gradeLevels.length > 0
-    ? payload.target.gradeLevels
-    : payload.grade
-    ? String(payload.grade).split(",").map((s: string) => s.trim()).filter(Boolean)
-    : Array.isArray(payload.levels) && payload.levels.length > 0
-    ? payload.levels
-    : ["Tous les niveaux"];
-
-  const streamsList = Array.isArray(payload.target?.streams) && payload.target.streams.length > 0
-    ? payload.target.streams
-    : payload.section
-    ? String(payload.section).split(",").map((s: string) => s.trim()).filter(Boolean)
-    : payload.filiere
-    ? (Array.isArray(payload.filiere) ? payload.filiere : String(payload.filiere).split(",").map((s: string) => s.trim()).filter(Boolean))
-    : ["Toutes les filières"];
-
-  const badgesList = Array.isArray(payload.target?.userCategories) && payload.target.userCategories.length > 0
-    ? payload.target.userCategories
-    : Array.isArray(payload.allowedBadges) && payload.allowedBadges.length > 0
-    ? payload.allowedBadges
-    : Array.isArray(payload.allowedTiers) && payload.allowedTiers.length > 0
-    ? payload.allowedTiers
-    : Array.isArray(payload.targetTiers) && payload.targetTiers.length > 0
-    ? payload.targetTiers
-    : Array.isArray(payload.badges) && payload.badges.length > 0
-    ? payload.badges
-    : ["FREEMIUM"];
-
-  const resolvedModule = String(payload.module || payload.chapterTitle || payload.chapter || "Fichiers").trim();
-  const joinedLevels = levelsList.join(", ");
-  const joinedStreams = streamsList.join(", ");
 
   return {
-    ...payload,
-    id: docId,
-    createdAt: payload.createdAt || nowIso,
-    module: resolvedModule,
-    chapterTitle: payload.chapterTitle || resolvedModule,
-    chapter: payload.chapter || resolvedModule,
-    attachmentName: cleanAttachmentName,
-    fileName: cleanAttachmentName,
+    ...dto,
+    createdAt: payload.createdAt || dto.metadata.uploadedAt || nowIso,
     submenu: payload.submenu || rawTrim,
     trimestre: rawTrim,
     trimester: payload.trimester ? String(payload.trimester).trim() : canonicalTrim,
-    levels: levelsList,
-    grade: joinedLevels,
-    level: joinedLevels,
-    streams: streamsList,
-    filieres: streamsList,
-    filiere: joinedStreams,
-    section: joinedStreams,
-    stream: joinedStreams,
-    badges: badgesList,
-    allowedBadges: badgesList,
-    allowedTiers: badgesList,
-    targetTiers: badgesList,
-    accessTiers: badgesList,
-    tiers: badgesList,
-    targetAudience: badgesList,
-    target: {
-      ...(payload.target || {}),
-      gradeLevels: levelsList,
-      streams: streamsList,
-      userCategories: badgesList
-    },
-    fileUrl: resolvedFileUrl,
-    file_url: resolvedFileUrl,
-    videoUrl: resolvedFileUrl,
-    supportUrl: resolvedFileUrl,
-    support_url: resolvedFileUrl,
-    pdfUrl: resolvedFileUrl,
-    url: resolvedFileUrl,
+    pdfUrl: dto.extension === "pdf" ? dto.fileUrl : (payload.pdfUrl || ""),
+    url: dto.fileUrl,
     blobUrl: "",
-    fileData: rawFileData || payload.fileData
+    fileData: rawFileData || payload.fileData || ""
   };
 }
 
@@ -780,9 +714,11 @@ export function saveDocument(docInput: any, isEdit: boolean = false): any[] {
         const LightDoc = {
           ...normalized,
           blobUrl: "",
-          fileUrl: normalized.fileUrl && !normalized.fileUrl.startsWith("data:") && !normalized.fileUrl.startsWith("blob:")
+          fileUrl: normalized.fileUrl && isSafePermanentUrl(normalized.fileUrl)
             ? normalized.fileUrl
-            : `/api/courses/pdf/${docId}`,
+            : normalized.extension === "pdf"
+            ? `/api/courses/pdf/${docId}`
+            : "",
           fileData: undefined
         };
         const idx = parsedMock.courses.findIndex((c: any) => String(c.id) === docId);
@@ -933,11 +869,14 @@ export const getFileAccessUrl = (doc: {
     if (cleanName.startsWith("/")) {
       return cleanName;
     }
-    return `/uploads/${cleanName}`;
+    if (cleanName.startsWith("doc_")) {
+      return `/uploads/${cleanName}`;
+    }
   }
 
+  const mediaInfo = resolveDocumentMediaInfo(doc);
   const docId = String(doc.id || doc._id || "").trim();
-  if (docId) {
+  if (docId && mediaInfo.isPdf) {
     return `/api/courses/pdf/${encodeURIComponent(docId)}`;
   }
 

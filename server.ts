@@ -2739,8 +2739,42 @@ async function startServer() {
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
-  // Static uploads directory with MIME handling
-  app.use("/uploads", express.static(UPLOADS_DIR));
+  // Static uploads directory with strict MIME handling, UTF-8 text encoding, and HTTP Range support
+  const UPLOADS_MIME_MAP: Record<string, string> = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".ogg": "video/ogg",
+    ".mov": "video/quicktime",
+    ".py": "text/x-python; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+  };
+  app.use(
+    "/uploads",
+    express.static(UPLOADS_DIR, {
+      fallthrough: true,
+      acceptRanges: true,
+      etag: true,
+      maxAge: "1h",
+      setHeaders: (res, filePath) => {
+        const ext = path.extname(filePath).toLowerCase();
+        const mime = UPLOADS_MIME_MAP[ext];
+        if (mime) {
+          res.setHeader("Content-Type", mime);
+        }
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Accept-Ranges", "bytes");
+      },
+    })
+  );
 
   // Initialize DB & run auto-migration for student subscriptions & store products
   let db = loadDb();
@@ -8404,6 +8438,165 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
     return String(trim).trim();
   }
 
+  const SERVER_EXTENSION_TO_MIME: Record<string, string> = {
+    pdf: "application/pdf",
+    png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    webp: "image/webp",
+    gif: "image/gif",
+    svg: "image/svg+xml",
+    mp4: "video/mp4",
+    webm: "video/webm",
+    ogg: "video/ogg",
+    mov: "video/quicktime",
+    py: "text/x-python; charset=utf-8",
+    txt: "text/plain; charset=utf-8",
+    md: "text/markdown; charset=utf-8",
+    csv: "text/csv; charset=utf-8",
+    json: "application/json; charset=utf-8",
+    html: "text/html; charset=utf-8",
+    htm: "text/html; charset=utf-8",
+    doc: "application/msword",
+    docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ppt: "application/vnd.ms-powerpoint",
+    pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    zip: "application/zip",
+    rar: "application/vnd.rar",
+  };
+
+  function extractServerExtension(raw?: string | null): string {
+    if (!raw || typeof raw !== "string") return "";
+    const trimmed = raw.trim();
+    if (!trimmed) return "";
+    if (/^(data:|blob:|javascript:|vbscript:)/i.test(trimmed)) return "";
+    const cleanPath = trimmed.split(/[?#]/)[0];
+    if (cleanPath.startsWith("/api/courses/pdf/")) return "pdf";
+    const lastSeg = cleanPath.split("/").pop() || cleanPath;
+    const match = lastSeg.match(/\.([a-z0-9]{1,8})$/i);
+    return match ? match[1].toLowerCase() : "";
+  }
+
+  function normalizeServerFormatToken(raw?: string | null): string {
+    if (!raw || typeof raw !== "string") return "";
+    const cleaned = raw.trim().toLowerCase().replace(/^\./, "");
+    if (!cleaned || cleaned === "unknown" || cleaned === "file") return "";
+    if (cleaned === "python") return "py";
+    if (cleaned === "text") return "txt";
+    if (cleaned === "video") return "mp4";
+    if (cleaned === "image") return "png";
+    if (cleaned === "youtube" || cleaned === "link" || cleaned === "url") return "link";
+    return cleaned;
+  }
+
+  function isSafeServerDocumentUrl(raw?: string | null): boolean {
+    if (!raw || typeof raw !== "string") return true;
+    const trimmed = raw.trim();
+    if (!trimmed) return true;
+    if (/^(javascript|vbscript):/i.test(trimmed)) return false;
+    if (/^data:\s*text\/html/i.test(trimmed)) return false;
+    return (
+      trimmed.startsWith("/uploads/") ||
+      trimmed.startsWith("/api/") ||
+      trimmed.startsWith("/") ||
+      /^https?:\/\//i.test(trimmed)
+    );
+  }
+
+  function resolveConfinedUploadPath(urlOrKey?: string | null): string | null {
+    if (!urlOrKey || typeof urlOrKey !== "string") return null;
+    const trimmed = urlOrKey.trim().split(/[?#]/)[0];
+    if (!trimmed.startsWith("/uploads/")) return null;
+    const rel = trimmed.slice("/uploads/".length).replace(/^\/+/, "");
+    if (!rel) return null;
+    const uploadsRoot = path.resolve(UPLOADS_DIR);
+    const resolved = path.resolve(uploadsRoot, rel);
+    if (resolved !== uploadsRoot && resolved.startsWith(uploadsRoot + path.sep)) {
+      return resolved;
+    }
+    return null;
+  }
+
+  function resolveServerDocumentMedia(doc: any): {
+    extension: string;
+    fileType: string;
+    fileFormat: string;
+    mimeType: string;
+    storageKey: string;
+    directFileUrl: string;
+    downloadUrl: string;
+    fileName: string;
+  } {
+    const courseId = String(doc?.id || doc?._id || "");
+    const uploadedDirectUrl =
+      (typeof doc?.fileUrl === "string" && doc.fileUrl.trim().startsWith("/uploads/") ? doc.fileUrl.trim() : "") ||
+      (typeof doc?.videoUrl === "string" && doc.videoUrl.trim().startsWith("/uploads/") ? doc.videoUrl.trim() : "") ||
+      (typeof doc?.supportUrl === "string" && doc.supportUrl.trim().startsWith("/uploads/") ? doc.supportUrl.trim() : "") ||
+      (typeof doc?.file_url === "string" && doc.file_url.trim().startsWith("/uploads/") ? doc.file_url.trim() : "");
+
+    const rawCandidateUrl =
+      uploadedDirectUrl ||
+      (typeof doc?.fileUrl === "string" && doc.fileUrl.trim() && isSafeServerDocumentUrl(doc.fileUrl) ? doc.fileUrl.trim() : "") ||
+      (typeof doc?.supportUrl === "string" && doc.supportUrl.trim() && isSafeServerDocumentUrl(doc.supportUrl) ? doc.supportUrl.trim() : "") ||
+      (typeof doc?.videoUrl === "string" && doc.videoUrl.trim() && isSafeServerDocumentUrl(doc.videoUrl) ? doc.videoUrl.trim() : "");
+
+    const urlExt = extractServerExtension(uploadedDirectUrl || rawCandidateUrl);
+    const nameExt = extractServerExtension(doc?.attachmentName || doc?.fileName || doc?.filename);
+    const explicitExt = normalizeServerFormatToken(doc?.extension || doc?.fileFormat || doc?.fileType || doc?.file_type);
+    const hasInlinePy = typeof doc?.solutionCode === "string" && doc.solutionCode.trim().length > 0;
+    const hasInlineTxt = typeof doc?.textContent === "string" && doc.textContent.trim().length > 0;
+    const isYouTube = /youtube\.com|youtu\.be/i.test(rawCandidateUrl);
+
+    const extension =
+      urlExt ||
+      nameExt ||
+      (explicitExt && explicitExt !== "link" ? explicitExt : "") ||
+      (isYouTube ? "mp4" : "") ||
+      (hasInlinePy ? "py" : hasInlineTxt ? "txt" : "pdf");
+
+    const fileType = extension.toLowerCase();
+    const fileFormat = extension.toUpperCase();
+    const mimeType =
+      (typeof doc?.mimeType === "string" && doc.mimeType.trim() && !doc.mimeType.includes("octet-stream")
+        ? doc.mimeType.trim()
+        : "") ||
+      SERVER_EXTENSION_TO_MIME[fileType] ||
+      "application/octet-stream";
+
+    // Only synthesize /api/courses/pdf/:id when the resource is genuinely a PDF
+    const directFileUrl =
+      rawCandidateUrl ||
+      (courseId && fileType === "pdf" ? `/api/courses/pdf/${courseId}` : "");
+
+    const downloadUrl =
+      uploadedDirectUrl ||
+      (typeof doc?.downloadUrl === "string" && doc.downloadUrl.trim() && isSafeServerDocumentUrl(doc.downloadUrl)
+        ? doc.downloadUrl.trim()
+        : "") ||
+      directFileUrl;
+
+    const storageKey =
+      (typeof doc?.storageKey === "string" && doc.storageKey.trim()) ||
+      (uploadedDirectUrl ? uploadedDirectUrl.replace(/^\/uploads\//, "").split(/[?#]/)[0] : "");
+
+    const rawFileName =
+      doc?.fileName ||
+      doc?.attachmentName ||
+      (uploadedDirectUrl ? uploadedDirectUrl.split("/").pop()?.split(/[?#]/)[0] : "") ||
+      `${doc?.title || "Document"}.${fileType}`;
+
+    return {
+      extension: fileType,
+      fileType,
+      fileFormat,
+      mimeType,
+      storageKey,
+      directFileUrl,
+      downloadUrl,
+      fileName: String(rawFileName || `${doc?.title || "Document"}.${fileType}`),
+    };
+  }
+
   function enrichCourseWithMetadata(doc: any): any {
     if (!doc) return doc;
 
@@ -8460,17 +8653,17 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
     };
 
     const catFormatted = normalizeCanonicalCategory(doc);
-    const fmtRaw = (doc.fileFormat || doc.fileType || (doc.attachmentName ? doc.attachmentName.split(".").pop() : "pdf") || "pdf").toUpperCase();
-    const trimFormatted = normalizeCanonicalTrimester(doc.trimester || doc.trimestre || doc.academicPeriod);
+    const media = resolveServerDocumentMedia(doc);
+    const rawTrimSource = String(doc.trimester || doc.trimestre || doc.academicPeriod || "").trim();
+    const rawTrimLower = rawTrimSource.toLowerCase();
+    const trimFormatted =
+      !rawTrimSource
+        ? "1er Trimestre"
+        : rawTrimLower === "all" || rawTrimLower.includes("tous") || rawTrimLower.includes("toutes")
+        ? "ALL"
+        : formatTrimesterLabel(rawTrimSource);
     const accessFormatted = doc.accessType || (isPrem ? "Premium" : "Gratuit");
-    const fileNameStr = doc.fileName || doc.attachmentName || (doc.fileUrl || doc.videoUrl ? (doc.fileUrl || doc.videoUrl).split("/").pop() : "") || `${doc.title}.${fmtRaw.toLowerCase()}`;
     const courseId = String(doc.id || doc._id || "");
-    const uploadedDirectUrl =
-      (typeof doc.fileUrl === "string" && doc.fileUrl.startsWith("/uploads/") ? doc.fileUrl : "") ||
-      (typeof doc.videoUrl === "string" && doc.videoUrl.startsWith("/uploads/") ? doc.videoUrl : "") ||
-      (typeof doc.supportUrl === "string" && doc.supportUrl.startsWith("/uploads/") ? doc.supportUrl : "");
-    const directFileUrl = uploadedDirectUrl || doc.fileUrl || doc.videoUrl || (courseId ? `/api/courses/pdf/${courseId}` : "");
-    const downloadUrl = uploadedDirectUrl || doc.downloadUrl || directFileUrl;
 
     const uploadedAtIso = doc.metadata?.uploadedAt || doc.createdAt || new Date().toISOString();
     const sectionPath = doc.metadata?.studentSectionPath || getStudentSectionPath(doc.category || doc.contentType);
@@ -8480,13 +8673,19 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
       ...doc,
       id: courseId,
       _id: courseId,
-      fileUrl: directFileUrl,
-      videoUrl: directFileUrl,
-      supportUrl: directFileUrl,
-      downloadUrl: downloadUrl,
+      fileUrl: media.directFileUrl,
+      videoUrl: media.directFileUrl,
+      supportUrl: media.directFileUrl,
+      downloadUrl: media.downloadUrl,
       chapterTitle: doc.chapterTitle || doc.chapter || doc.module || "Général",
-      fileName: fileNameStr,
-      fileFormat: fmtRaw,
+      fileName: media.fileName,
+      attachmentName: doc.attachmentName || media.fileName,
+      extension: media.extension,
+      fileType: media.fileType,
+      file_type: media.fileType,
+      fileFormat: media.fileFormat,
+      mimeType: media.mimeType,
+      storageKey: media.storageKey,
       category: catFormatted,
       trimester: trimFormatted,
       trimestre: doc.trimestre || trimFormatted,
@@ -8642,14 +8841,18 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
 
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
 
-    // 1. If it points to an uploaded file in "/uploads/"
+    // 1. If it points to an uploaded file in "/uploads/" (strict path confinement + real MIME)
     if (resolvedFileUrl.startsWith("/uploads/")) {
-      const filePath = path.join(process.cwd(), "public", resolvedFileUrl);
-      if (fs.existsSync(filePath)) {
-        res.setHeader("Content-Type", "application/pdf");
+      const confinedPath = resolveConfinedUploadPath(resolvedFileUrl);
+      if (confinedPath && fs.existsSync(confinedPath)) {
+        const realExt = path.extname(confinedPath).replace(/^\./, "").toLowerCase();
+        const realMime = SERVER_EXTENSION_TO_MIME[realExt] || "application/pdf";
+        res.setHeader("Content-Type", realMime);
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        res.setHeader("Accept-Ranges", "bytes");
         const encodedFilename = encodeURIComponent(filename);
         res.setHeader("Content-Disposition", `inline; filename="${encodedFilename}"; filename*=UTF-8''${encodedFilename}`);
-        return res.sendFile(filePath);
+        return res.sendFile(confinedPath);
       }
     }
 
@@ -8716,38 +8919,62 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
     return res.send(buffer);
   });
 
-  // Get Python source code or text file content for an exercise/course
+  // Get Python source code or text file content for an exercise/course (strict UTF-8 + confined /uploads/ read)
   app.get("/api/courses/code/:id", (req, res) => {
     db = loadDb();
     const ctx = resolveStudentContextFromRequest(req, db);
-    let course = db.courses.find(c => c.id === req.params.id);
+    const course = (db.courses || []).find(c => String(c.id) === String(req.params.id) || String((c as any)._id) === String(req.params.id));
     if (!course) {
       return res.status(404).json({ error: "Code source introuvable" });
     }
     if (!ctx.isStaff && !doesDocumentMatchStudentCriteria(course, ctx)) {
       return res.status(403).json({ error: "Accès refusé. Badge ou critères académiques insuffisants." });
     }
-    const filename = course.attachmentName || `${course.id}.py`;
-    const code = course.solutionCode || course.textContent || "";
-    const fileType = course.fileType || (filename.toLowerCase().endsWith(".mp4") ? "mp4" : "py");
+    const media = resolveServerDocumentMedia(course);
+    let resolvedCode = String(course.solutionCode || course.textContent || "");
+    if (!resolvedCode && (media.fileType === "py" || media.fileType === "txt" || media.fileType === "md" || media.fileType === "csv" || media.fileType === "json")) {
+      const confinedPath = resolveConfinedUploadPath(media.directFileUrl);
+      if (confinedPath && fs.existsSync(confinedPath)) {
+        try {
+          resolvedCode = fs.readFileSync(confinedPath, "utf-8");
+        } catch (readErr) {
+          console.warn("[DocumentIntegrity] Lecture UTF-8 impossible pour", course.id, readErr);
+        }
+      }
+    }
+
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Cache-Control", "no-store");
     res.json({
       id: course.id,
       title: course.title,
-      filename,
-      attachmentName: filename,
-      fileType,
-      videoUrl: course.videoUrl || "",
-      fileUrl: course.videoUrl || "",
-      imageUrl: course.videoUrl || "",
-      code,
-      textContent: course.textContent || "",
-      solutionCode: course.solutionCode || "",
+      filename: media.fileName,
+      fileName: media.fileName,
+      attachmentName: media.fileName,
+      extension: media.extension,
+      fileType: media.fileType,
+      fileFormat: media.fileFormat,
+      mimeType: media.mimeType,
+      storageKey: media.storageKey,
+      videoUrl: media.directFileUrl,
+      fileUrl: media.directFileUrl,
+      supportUrl: media.directFileUrl,
+      downloadUrl: media.downloadUrl,
+      imageUrl: media.directFileUrl,
+      code: resolvedCode,
+      textContent: course.textContent || (media.fileType === "txt" ? resolvedCode : ""),
+      solutionCode: course.solutionCode || (media.fileType === "py" ? resolvedCode : ""),
       isPremium: course.isPremium,
       minBadge: resolveCanonicalMinBadge(course),
+      allowedBadges: course.allowedBadges || course.allowedTiers,
       targetAudience: course.targetAudience,
       targetTiers: course.targetTiers,
       allowedTiers: course.allowedTiers,
-      module: course.module
+      target: course.target,
+      module: course.module,
+      chapterTitle: course.chapterTitle || course.module,
+      trimester: course.trimester,
+      ...(getValidServerDisplayOrder(course) !== null ? { displayOrder: getValidServerDisplayOrder(course) } : {}),
     });
   });
 
@@ -9251,13 +9478,43 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         ? "exercise_corrected"
         : String(rawCategory);
       const catFormatted = formatCategoryLabel(body.category || rawCategory);
-      const rawFormat = body.fileFormat || body.fileType || "pdf";
-      const fmtRaw = String(rawFormat).toUpperCase();
+      const detectedPostExt =
+        extractServerExtension(finalFileUrl) ||
+        extractServerExtension(uploadedMulterFile?.originalname || body.attachmentName || body.fileName || body.filename) ||
+        normalizeServerFormatToken(body.extension || body.fileFormat || body.fileType) ||
+        "pdf";
+      const fmtRaw = detectedPostExt.toUpperCase();
+      const postMimeType =
+        (uploadedMulterFile?.mimetype && uploadedMulterFile.mimetype !== "application/octet-stream" ? uploadedMulterFile.mimetype : "") ||
+        (typeof body.mimeType === "string" && body.mimeType.trim() ? body.mimeType.trim() : "") ||
+        SERVER_EXTENSION_TO_MIME[detectedPostExt] ||
+        "application/octet-stream";
+      const postStorageKey =
+        typeof finalFileUrl === "string" && finalFileUrl.startsWith("/uploads/")
+          ? finalFileUrl.replace(/^\/uploads\//, "").split(/[?#]/)[0]
+          : "";
+
+      let resolvedPostTextContent = typeof body.textContent === "string" ? body.textContent : "";
+      let resolvedPostSolutionCode = typeof body.solutionCode === "string" ? body.solutionCode : "";
+      if ((detectedPostExt === "py" || detectedPostExt === "txt") && !resolvedPostTextContent && !resolvedPostSolutionCode) {
+        if (uploadedMulterFile?.buffer && uploadedMulterFile.buffer.length > 0) {
+          const decodedUtf8 = uploadedMulterFile.buffer.toString("utf-8");
+          resolvedPostTextContent = decodedUtf8;
+          if (detectedPostExt === "py") resolvedPostSolutionCode = decodedUtf8;
+        } else if (writtenFilePath && fs.existsSync(writtenFilePath)) {
+          try {
+            const decodedUtf8 = fs.readFileSync(writtenFilePath, "utf-8");
+            resolvedPostTextContent = decodedUtf8;
+            if (detectedPostExt === "py") resolvedPostSolutionCode = decodedUtf8;
+          } catch {}
+        }
+      }
+
       const rawTrimester = body.trimester || body.trimestre || "1er Trimestre";
       const trimFormatted = formatTrimesterLabel(rawTrimester);
       const accessFormatted = body.accessType || (isPrem ? "Premium" : "Gratuit");
       const chapterTitleStr = body.chapter || body.module || body.chapterTitle || body.chapterId || "Général";
-      const fileNameStr = body.fileName || body.attachmentName || body.filename || (finalFileUrl ? finalFileUrl.split("/").pop() : "") || `${body.title || "Document"}.${fmtRaw.toLowerCase()}`;
+      const fileNameStr = body.fileName || body.attachmentName || body.filename || (finalFileUrl ? finalFileUrl.split("/").pop() : "") || `${body.title || "Document"}.${detectedPostExt}`;
 
       const uploadedAtIso = body.metadata?.uploadedAt || new Date().toISOString();
       const sectionPath = body.metadata?.studentSectionPath || getStudentSectionPath(body.category || rawCategory);
@@ -9274,7 +9531,9 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         supportUrl: finalFileUrl,
         support_url: finalFileUrl,
         fileFormat: fmtRaw,
-        extension: fmtRaw.toLowerCase(),
+        extension: detectedPostExt,
+        mimeType: postMimeType,
+        storageKey: postStorageKey,
         category: catFormatted,
         trimester: trimFormatted,
         accessType: accessFormatted,
@@ -9293,11 +9552,11 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         target: targetData,
         videoUrl: finalFileUrl,
         attachmentName: fileNameStr,
-        fileType: rawFormat.toLowerCase(),
-        file_type: rawFormat.toLowerCase(),
+        fileType: detectedPostExt,
+        file_type: detectedPostExt,
         contentType: resolvedContentType,
-        textContent: body.textContent || "",
-        solutionCode: body.solutionCode || "",
+        textContent: resolvedPostTextContent,
+        solutionCode: resolvedPostSolutionCode,
         trimestre: rawTrimester,
         sourceModule: body.sourceModule || "GESTION_DOCUMENTS",
         isPublished: body.isPublished !== undefined ? Boolean(body.isPublished) : true,
@@ -9369,7 +9628,7 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         });
       }
 
-      const enrichedNewDoc = enrichCourseWithMetadata(newDoc);
+      const enrichedNewDoc = enrichCourseWithMetadata(normalizedNewDoc);
 
       if (!isSilentSync) {
         broadcastRealtime("DOCUMENT_CREATED", { document: enrichedNewDoc, payload: enrichedNewDoc, course: enrichedNewDoc });
@@ -9391,42 +9650,83 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
     }
   });
 
-  // Update a Document / Course (Admin)
-  app.put(["/api/admin/courses/:id", "/api/courses/:id", "/api/documents/:id", "/api/admin/documents/:id", "/api/admin/gestion-docs/:id", "/api/admin/gestion-docs/:docId"], upload.any() as any, (req, res) => {
+  // Update a Document / Course (Admin) — supports both PUT and PATCH with staff guard, strict field validation, and full integrity preservation
+  const DOCUMENT_UPDATE_ROUTES = [
+    "/api/admin/courses/:id",
+    "/api/courses/:id",
+    "/api/documents/:id",
+    "/api/admin/documents/:id",
+    "/api/admin/gestion-docs/:id",
+    "/api/admin/gestion-docs/:docId",
+  ];
+
+  const handleUpdateDocument = (req: any, res: any) => {
     let writtenFilePath: string | null = null;
     try {
-      const id = req.params.docId || req.params.id;
+      const id = String(req.params.docId || req.params.id || "").trim();
+      if (!id) {
+        return res.status(400).json({ success: false, error: "Identifiant du document manquant." });
+      }
+
+      db = loadDb();
+      const ctx = resolveStudentContextFromRequest(req, db);
+      const hasIdentityHeaders = Boolean(req.headers["x-user-role"] || req.headers["x-user-id"] || req.headers["x-user-email"]);
+      if (req.method === "PATCH" && !ctx.isStaff) {
+        return res.status(403).json({ success: false, error: "Accès refusé : droits administrateur requis pour modifier un document." });
+      }
+      if (req.method === "PUT" && hasIdentityHeaders && !ctx.isStaff) {
+        return res.status(403).json({ success: false, error: "Accès refusé : droits administrateur requis pour modifier un document." });
+      }
+
       const { body, uploadedFile: uploadedMulterFile } = parseMultipartDocumentBody(req);
       req.body = body;
-      db = loadDb();
 
       if (!db.courses) db.courses = [];
-      const idx = db.courses.findIndex(c => String(c.id) === String(id) || String((c as any)._id) === String(id));
-      const current: any = idx !== -1
-        ? db.courses[idx]
-        : { id: String(id), _id: String(id), createdAt: new Date().toISOString() };
+      const idx = db.courses.findIndex(c => String(c.id) === id || String((c as any)._id) === id);
+      if (idx === -1) {
+        return res.status(404).json({ success: false, error: "Document introuvable." });
+      }
+
+      const current: any = db.courses[idx];
+
+      if (body.title !== undefined && String(body.title).trim().length === 0) {
+        return res.status(400).json({ success: false, error: "Le titre du document ne peut pas être vide." });
+      }
+
       const isExplicitFileClear =
         !uploadedMulterFile &&
         (body.removeFile === true || body.removeFile === "true");
 
       const currentExistingUrl =
-        (typeof current.fileUrl === "string" && current.fileUrl.startsWith("/uploads/") ? current.fileUrl : "") ||
-        (typeof current.videoUrl === "string" && current.videoUrl.startsWith("/uploads/") ? current.videoUrl : "") ||
-        current.fileUrl ||
-        current.videoUrl ||
-        current.supportUrl ||
+        (typeof current.fileUrl === "string" && current.fileUrl.trim().startsWith("/uploads/") ? current.fileUrl.trim() : "") ||
+        (typeof current.videoUrl === "string" && current.videoUrl.trim().startsWith("/uploads/") ? current.videoUrl.trim() : "") ||
+        (typeof current.supportUrl === "string" && current.supportUrl.trim().startsWith("/uploads/") ? current.supportUrl.trim() : "") ||
+        (typeof current.fileUrl === "string" ? current.fileUrl.trim() : "") ||
+        (typeof current.videoUrl === "string" ? current.videoUrl.trim() : "") ||
+        (typeof current.supportUrl === "string" ? current.supportUrl.trim() : "") ||
         "";
+
+      const rawIncomingCandidates = [body.fileUrl, body.supportUrl, body.videoUrl]
+        .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+        .map(v => v.trim());
+
+      for (const candidate of rawIncomingCandidates) {
+        if (!candidate.startsWith("data:") && !candidate.startsWith("blob:") && !isSafeServerDocumentUrl(candidate)) {
+          return res.status(400).json({ success: false, error: "URL du document non autorisée." });
+        }
+      }
+
       const incomingNonEmptyUrl =
-        (typeof body.fileUrl === "string" && body.fileUrl.trim() !== "" && !body.fileUrl.trim().startsWith("/api/courses/pdf/") ? body.fileUrl.trim() : "") ||
-        (typeof body.videoUrl === "string" && body.videoUrl.trim() !== "" && !body.videoUrl.trim().startsWith("/api/courses/pdf/") ? body.videoUrl.trim() : "") ||
-        (typeof body.supportUrl === "string" && body.supportUrl.trim() !== "" && !body.supportUrl.trim().startsWith("/api/courses/pdf/") ? body.supportUrl.trim() : "") ||
-        (typeof body.fileUrl === "string" && body.fileUrl.trim() !== "" ? body.fileUrl.trim() : "");
+        rawIncomingCandidates.find(u => !u.startsWith("/api/courses/pdf/") && !u.startsWith("blob:")) ||
+        rawIncomingCandidates.find(u => !u.startsWith("blob:")) ||
+        "";
 
       let finalFileUrl = isExplicitFileClear
         ? ""
         : (incomingNonEmptyUrl || currentExistingUrl);
 
       const expectsFile = body.hasFile === "true" || body.hasFile === true;
+      let replacedFileBuffer: Buffer | null = null;
 
       if (uploadedMulterFile || expectsFile) {
         if (!uploadedMulterFile || !uploadedMulterFile.buffer || uploadedMulterFile.size === 0 || uploadedMulterFile.buffer.length === 0) {
@@ -9456,6 +9756,7 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
           });
         }
         writtenFilePath = filePath;
+        replacedFileBuffer = uploadedMulterFile.buffer;
         finalFileUrl = `/uploads/${uniqueFileName}`;
       } else {
         const rawBase64Source = body.fileData || (typeof finalFileUrl === "string" && finalFileUrl.startsWith("data:") ? finalFileUrl : "");
@@ -9488,6 +9789,7 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
             });
           }
           writtenFilePath = filePath;
+          replacedFileBuffer = fileBuffer;
           finalFileUrl = `/uploads/${uniqueFileName}`;
         } else if (typeof finalFileUrl === "string" && finalFileUrl.startsWith("blob:")) {
           return res.status(400).json({
@@ -9502,25 +9804,31 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         const rawGrades = Array.isArray(body.target.gradeLevels) ? body.target.gradeLevels : [body.target.gradeLevels || "Tous les niveaux"];
         const rawStreams = Array.isArray(body.target.streams) ? body.target.streams : [body.target.streams || "Toutes les filières"];
         targetData = {
-          gradeLevels: rawGrades.includes("Tous") || rawGrades.includes("Tous les niveaux") ? ["Tous les niveaux"] : rawGrades,
-          streams: rawStreams.includes("Tous") || rawStreams.includes("Toutes les filières") || rawStreams.includes("Toutes les sections") ? ["Toutes les filières"] : rawStreams,
+          gradeLevels: rawGrades.includes("Tous") || rawGrades.includes("Tous les niveaux") || rawGrades.includes("ALL") ? ["Tous les niveaux"] : rawGrades,
+          streams: rawStreams.includes("Tous") || rawStreams.includes("Toutes les filières") || rawStreams.includes("Toutes les sections") || rawStreams.includes("ALL") ? ["Toutes les filières"] : rawStreams,
           userCategories: body.target.userCategories || body.allowedBadges || body.allowedTiers || body.targetAudience || current.target?.userCategories || []
         };
       } else {
         const rawGrades = Array.isArray(body.selectedGrades)
           ? body.selectedGrades
+          : Array.isArray(body.levels)
+          ? body.levels
           : (body.grade ? String(body.grade).split(",").map((s: string) => s.trim()).filter(Boolean) : current.target?.gradeLevels || ["Tous les niveaux"]);
         const rawStreams = Array.isArray(body.selectedStreams)
           ? body.selectedStreams
+          : Array.isArray(body.streams)
+          ? body.streams
+          : Array.isArray(body.filieres)
+          ? body.filieres
           : (body.section ? String(body.section).split(",").map((s: string) => s.trim()).filter(Boolean) : current.target?.streams || ["Toutes les filières"]);
         targetData = {
-          gradeLevels: rawGrades.includes("Tous") || rawGrades.includes("Tous les niveaux") ? ["Tous les niveaux"] : rawGrades,
-          streams: rawStreams.includes("Tous") || rawStreams.includes("Toutes les filières") || rawStreams.includes("Toutes les sections") ? ["Toutes les filières"] : rawStreams,
+          gradeLevels: rawGrades.includes("Tous") || rawGrades.includes("Tous les niveaux") || rawGrades.includes("ALL") ? ["Tous les niveaux"] : rawGrades,
+          streams: rawStreams.includes("Tous") || rawStreams.includes("Toutes les filières") || rawStreams.includes("Toutes les sections") || rawStreams.includes("ALL") ? ["Toutes les filières"] : rawStreams,
           userCategories: body.userCategories || body.allowedBadges || body.allowedTiers || current.target?.userCategories || []
         };
       }
 
-      const rawBadgesUpdate = body.allowedBadges || body.allowedTiers || targetData.userCategories || current.allowedBadges || current.allowedTiers || ['FREEMIUM'];
+      const rawBadgesUpdate = body.allowedBadges || body.allowedTiers || targetData.userCategories || current.allowedBadges || current.allowedTiers || ["FREEMIUM"];
       const normalizedBadgesUpdate = Array.from(new Set((Array.isArray(rawBadgesUpdate) ? rawBadgesUpdate : [rawBadgesUpdate]).map((b: any) => normalizeBadge(String(b)))));
       targetData.userCategories = normalizedBadgesUpdate;
 
@@ -9530,13 +9838,63 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         : String(rawCategoryUpdate);
 
       const rawTrimUpdate = body.trimester || body.trimestre || current.trimester || current.trimestre || "1er Trimestre";
+      const resolvedChapter = String(body.chapterTitle || body.chapter || body.module || current.chapterTitle || current.module || "Général").trim() || "Général";
 
-      const updated = {
+      const nextAttachmentName = isExplicitFileClear
+        ? ""
+        : (uploadedMulterFile
+            ? (body.attachmentName || uploadedMulterFile.originalname || current.attachmentName || "")
+            : (body.attachmentName || body.fileName || current.attachmentName || current.fileName || ""));
+      const nextFileName = isExplicitFileClear
+        ? ""
+        : (uploadedMulterFile
+            ? (body.fileName || body.attachmentName || uploadedMulterFile.originalname || current.fileName || "")
+            : (body.fileName || body.attachmentName || current.fileName || current.attachmentName || ""));
+
+      const resolvedExtUpdate =
+        extractServerExtension(finalFileUrl) ||
+        extractServerExtension(nextAttachmentName || nextFileName) ||
+        normalizeServerFormatToken(body.extension || body.fileFormat || body.fileType) ||
+        normalizeServerFormatToken(current.extension || current.fileFormat || current.fileType) ||
+        "pdf";
+
+      const resolvedMimeUpdate =
+        (uploadedMulterFile?.mimetype && uploadedMulterFile.mimetype !== "application/octet-stream" ? uploadedMulterFile.mimetype : "") ||
+        (typeof body.mimeType === "string" && body.mimeType.trim() ? body.mimeType.trim() : "") ||
+        SERVER_EXTENSION_TO_MIME[resolvedExtUpdate] ||
+        current.mimeType ||
+        "application/octet-stream";
+
+      const resolvedStorageKey =
+        typeof finalFileUrl === "string" && finalFileUrl.startsWith("/uploads/")
+          ? finalFileUrl.replace(/^\/uploads\//, "").split(/[?#]/)[0]
+          : (isExplicitFileClear ? "" : (current.storageKey || ""));
+
+      let nextTextContent = body.textContent !== undefined ? String(body.textContent) : (current.textContent || "");
+      let nextSolutionCode = body.solutionCode !== undefined ? String(body.solutionCode) : (current.solutionCode || "");
+      if (replacedFileBuffer && (resolvedExtUpdate === "py" || resolvedExtUpdate === "txt")) {
+        const decodedUtf8 = replacedFileBuffer.toString("utf-8");
+        nextTextContent = decodedUtf8;
+        if (resolvedExtUpdate === "py") {
+          nextSolutionCode = decodedUtf8;
+        }
+      }
+
+      const preservedDisplayOrder =
+        body.displayOrder !== undefined && Number.isFinite(Number(body.displayOrder))
+          ? Number(body.displayOrder)
+          : getValidServerDisplayOrder(current);
+
+      const updated: any = {
         ...current,
-        ...body,
-        title: body.title !== undefined ? body.title : current.title,
-        module: body.chapter || body.module || current.module,
-        chapterTitle: body.chapterTitle || body.chapter || body.module || current.chapterTitle || current.module,
+        id: String(current.id || id),
+        _id: String(current._id || current.id || id),
+        title: body.title !== undefined ? String(body.title).trim() : current.title,
+        description: body.description !== undefined ? String(body.description) : current.description,
+        duration: body.duration !== undefined ? String(body.duration) : current.duration,
+        module: resolvedChapter,
+        chapter: resolvedChapter,
+        chapterTitle: resolvedChapter,
         category: formatCategoryLabel(body.category || body.contentType || current.category || current.contentType),
         contentType: resolvedContentTypeUpdate,
         fileUrl: finalFileUrl,
@@ -9545,18 +9903,21 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         supportUrl: finalFileUrl,
         support_url: finalFileUrl,
         fileData: "",
-        attachmentName: isExplicitFileClear
-          ? ""
-          : (uploadedMulterFile ? (body.attachmentName || uploadedMulterFile.originalname || current.attachmentName) : (current.attachmentName || body.attachmentName || "")),
-        fileName: isExplicitFileClear
-          ? ""
-          : (uploadedMulterFile ? (body.fileName || body.attachmentName || uploadedMulterFile.originalname || current.fileName) : (current.fileName || current.attachmentName || body.fileName || "")),
-        fileFormat: (body.fileFormat || body.fileType || current.fileFormat || current.fileType || "pdf").toUpperCase(),
-        fileType: (body.fileFormat || body.fileType || current.fileType || "pdf").toLowerCase(),
+        attachmentName: nextAttachmentName,
+        fileName: nextFileName,
+        extension: resolvedExtUpdate,
+        fileFormat: resolvedExtUpdate.toUpperCase(),
+        fileType: resolvedExtUpdate,
+        file_type: resolvedExtUpdate,
+        mimeType: resolvedMimeUpdate,
+        storageKey: resolvedStorageKey,
+        textContent: nextTextContent,
+        solutionCode: nextSolutionCode,
         trimester: formatTrimesterLabel(rawTrimUpdate),
         trimestre: rawTrimUpdate,
         isPremium: typeof body.isPremium === "boolean" ? body.isPremium : !normalizedBadgesUpdate.includes("FREEMIUM"),
         accessType: body.accessType || (!normalizedBadgesUpdate.includes("FREEMIUM") ? "Premium" : "Gratuit"),
+        isPublished: body.isPublished !== undefined ? Boolean(body.isPublished) : (current.isPublished ?? true),
         target: targetData,
         badges: normalizedBadgesUpdate,
         allowedBadges: normalizedBadgesUpdate,
@@ -9573,39 +9934,44 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         section: targetData.streams.join(", "),
         stream: targetData.streams.join(", "),
         filiere: targetData.streams.join(", "),
+        ...(preservedDisplayOrder !== null
+          ? { displayOrder: preservedDisplayOrder, sortOrder: preservedDisplayOrder }
+          : {}),
+        updatedAt: new Date().toISOString(),
         metadata: {
           uploadedAt: current.metadata?.uploadedAt || current.createdAt || new Date().toISOString(),
-          studentSectionPath: body.metadata?.studentSectionPath || current.metadata?.studentSectionPath || getStudentSectionPath(body.category || body.contentType || current.contentType),
-          downloadsCount: typeof body.metadata?.downloadsCount === "number" ? body.metadata.downloadsCount : (current.metadata?.downloadsCount ?? 0)
+          studentSectionPath: getStudentSectionPath(body.category || body.contentType || current.category || current.contentType),
+          downloadsCount: typeof current.metadata?.downloadsCount === "number"
+            ? current.metadata.downloadsCount
+            : (typeof current.downloadsCount === "number" ? current.downloadsCount : 0)
         }
       };
 
       const { doc: normalizedUpdated } = normalizeDocumentRecord(updated);
+      db.courses[idx] = normalizedUpdated;
 
-      if (idx !== -1) {
-        db.courses[idx] = normalizedUpdated;
-      } else {
-        db.courses.push(normalizedUpdated);
-      }
       const dbDir = path.dirname(DB_FILE);
       if (!fs.existsSync(dbDir)) {
         fs.mkdirSync(dbDir, { recursive: true });
       }
       fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), "utf-8");
 
-      const enrichedUpdated = enrichCourseWithMetadata(updated);
+      const enrichedUpdated = enrichCourseWithMetadata(normalizedUpdated);
 
       broadcastRealtime("DOCUMENT_UPDATED", { payload: enrichedUpdated, document: enrichedUpdated, course: enrichedUpdated, id: enrichedUpdated.id });
 
-      res.json(enrichedUpdated);
+      res.json({ ...enrichedUpdated, success: true, document: enrichedUpdated });
     } catch (err: any) {
       if (writtenFilePath && fs.existsSync(writtenFilePath)) {
         try { fs.unlinkSync(writtenFilePath); } catch (e) {}
       }
       console.error("Erreur modification document:", err);
-      res.status(500).json({ error: err.message || "Erreur serveur lors de la mise à jour atomique." });
+      res.status(500).json({ success: false, error: err.message || "Erreur serveur lors de la mise à jour atomique." });
     }
-  });
+  };
+
+  app.put(DOCUMENT_UPDATE_ROUTES, upload.any() as any, handleUpdateDocument);
+  app.patch(DOCUMENT_UPDATE_ROUTES, upload.any() as any, handleUpdateDocument);
 
   // Delete a Document / Course (Admin) - Atomic DB + Physical File Cleanup + WS Broadcast
   app.delete(["/api/admin/courses/:id", "/api/courses/:id", "/api/documents/:id", "/api/admin/documents/:id", "/api/admin/gestion-docs/:id", "/api/admin/gestion-docs/:docId"], (req, res) => {

@@ -20,8 +20,8 @@ import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
 import ChapterTabsBar from "./student/ChapterTabsBar";
 import { useSyncedChapterOrderConfig, resolveChapterOrderForContext, sortChaptersBySyncedOrder } from "../utils/chapterOrder";
-import { getYouTubeEmbedUrl } from "../lib/youtube";
-import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments } from "../utils/documentAccess";
+import { extractYouTubeId, getYouTubeEmbedUrl } from "../lib/youtube";
+import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments, normalizeDocumentDTO, resolveDocumentMediaInfo, verifyDocumentIntegrity } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
 import { getMediaType } from "../lib/buttonUtils";
 import { getActiveUserSynced } from "./AuthContext";
@@ -220,11 +220,14 @@ export default function CorrectionView({
         const rawList = mergedRaw
           .filter((item: any) => item && item.id && !deletedIds.has(String(item.id)))
           .map((item: any) => {
-            const resolvedUrl = getFileAccessUrl(item);
+            const normalized = normalizeDocumentDTO(item);
+            const resolvedUrl = getFileAccessUrl(normalized);
+            verifyDocumentIntegrity(normalized, "CorrectionView");
             return {
-              ...item,
+              ...normalized,
               videoUrl: resolvedUrl,
               fileUrl: resolvedUrl,
+              supportUrl: resolvedUrl,
               fileData: "",
               blobUrl: ""
             };
@@ -260,7 +263,23 @@ export default function CorrectionView({
   const effectiveUserRef = useRef(effectiveUser);
   effectiveUserRef.current = effectiveUser;
 
-  useRealtimeSync();
+  useRealtimeSync((msg) => {
+    const rawType = String(msg?.type || "").toUpperCase();
+    if (
+      rawType === "DOCUMENT_CREATED" ||
+      rawType === "DOCUMENT_UPDATED" ||
+      rawType === "DOCUMENT_DELETED" ||
+      rawType === "DOCUMENTS_REORDERED" ||
+      rawType === "SYNC_NEW_DOCUMENT" ||
+      rawType === "NEW_DOCUMENT_PUBLISHED" ||
+      rawType === "DOCUMENT_UPDATED_GLOBAL" ||
+      rawType === "COURSES_UPDATED"
+    ) {
+      clearStudentSessionCache();
+      cachedExercisesRef.current = null;
+      fetchCorrections(() => true);
+    }
+  });
 
   useEffect(() => {
     let isMounted = true;
@@ -308,13 +327,14 @@ export default function CorrectionView({
       }
 
       if ((action === "CREATE" || action === "UPDATE") && detail.document) {
-        const doc = detail.document;
+        const doc = normalizeDocumentDTO(detail.document);
         const resolvedUrl = getFileAccessUrl(doc);
         const mappedDoc: CourseItem = {
           ...doc,
           id: String(doc.id),
           videoUrl: resolvedUrl,
           fileUrl: resolvedUrl,
+          supportUrl: resolvedUrl,
           fileData: "",
           blobUrl: ""
         };
@@ -608,14 +628,16 @@ export default function CorrectionView({
                         <span>Débloquer</span>
                       </button>
                     ) : (() => {
-                      const { isVideo, isCode } = getMediaType(exercise);
+                      const mediaInfo = resolveDocumentMediaInfo(exercise);
+                      const resolvedUrl = getFileAccessUrl(exercise);
+                      const ext = mediaInfo.extension || "pdf";
 
-                      // 1. Détection Vidéo Prioritaire (YouTube link/ID, .mp4, webm)
-                      if (isVideo) {
+                      // 1. Détection Vidéo Prioritaire (YouTube link/ID, .mp4, .webm)
+                      if (mediaInfo.isVideo) {
                         return (
                           <button
                             onClick={() => {
-                              setActiveVideoSolution(exercise);
+                              setActiveVideoSolution({ ...exercise, videoUrl: resolvedUrl, fileUrl: resolvedUrl });
                               setIsVideoPlaying(true);
                             }}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-xl transition-all shadow-xs cursor-pointer"
@@ -627,17 +649,23 @@ export default function CorrectionView({
                       }
 
                       // 2. Détection Code / Python (.py)
-                      if (isCode || exercise.fileType === "py") {
+                      if (mediaInfo.isPython) {
                         return (
                           <button
                             onClick={() => {
                               const detail = {
+                                ...exercise,
                                 id: exercise.id,
                                 title: exercise.title,
                                 module: exercise.module || "Série",
-                                category: "Correction",
-                                filename: exercise.attachmentName || "correction.py",
+                                category: exercise.category || "Correction",
+                                filename: exercise.attachmentName || mediaInfo.fileName || "correction.py",
                                 fileType: "py",
+                                fileFormat: "PY",
+                                extension: "py",
+                                mimeType: mediaInfo.mimeType,
+                                fileUrl: resolvedUrl,
+                                videoUrl: resolvedUrl,
                                 textContent: exercise.solutionCode || exercise.textContent,
                                 solutionCode: exercise.solutionCode || exercise.textContent,
                                 isPremium: exercise.isPremium
@@ -654,19 +682,23 @@ export default function CorrectionView({
                       }
 
                       // 3. Détection Image (.png, .jpg, .jpeg, .webp)
-                      if (["png", "jpg", "jpeg", "webp"].includes((exercise.fileType || "").toLowerCase()) || (exercise.attachmentName && /\.(png|jpg|jpeg|webp)$/i.test(exercise.attachmentName))) {
-                        const ext = (exercise.fileType || "").toLowerCase().match(/png|jpg|jpeg|webp/)?.[0] || exercise.attachmentName?.split('.').pop()?.toLowerCase() || "png";
+                      if (mediaInfo.isImage) {
                         return (
                           <button
                             onClick={() => {
                               const detail = {
+                                ...exercise,
                                 id: exercise.id,
                                 title: exercise.title,
                                 module: exercise.module || "Série",
-                                category: "Correction",
-                                filename: exercise.attachmentName || `correction.${ext}`,
+                                category: exercise.category || "Correction",
+                                filename: exercise.attachmentName || mediaInfo.fileName || `correction.${ext}`,
                                 fileType: ext,
-                                fileUrl: exercise.videoUrl || exercise.fileUrl,
+                                fileFormat: mediaInfo.fileFormat,
+                                extension: ext,
+                                mimeType: mediaInfo.mimeType,
+                                fileUrl: resolvedUrl,
+                                videoUrl: resolvedUrl,
                                 isPremium: exercise.isPremium
                               };
                               window.dispatchEvent(new CustomEvent("open-document-viewer", { detail }));
@@ -675,23 +707,29 @@ export default function CorrectionView({
                             className="px-3 py-1.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer"
                           >
                             <ImageIcon size={11} />
-                            <span>Afficher (.${ext})</span>
+                            <span>Afficher (.{ext})</span>
                           </button>
                         );
                       }
 
                       // 4. Détection Texte (.txt)
-                      if (exercise.fileType === "txt" || (exercise.attachmentName && exercise.attachmentName.toLowerCase().endsWith(".txt"))) {
+                      if (mediaInfo.isText) {
                         return (
                           <button
                             onClick={() => {
                               const detail = {
+                                ...exercise,
                                 id: exercise.id,
                                 title: exercise.title,
                                 module: exercise.module || "Série",
-                                category: "Correction",
-                                filename: exercise.attachmentName || "correction.txt",
-                                fileType: "txt",
+                                category: exercise.category || "Correction",
+                                filename: exercise.attachmentName || mediaInfo.fileName || "correction.txt",
+                                fileType: ext,
+                                fileFormat: mediaInfo.fileFormat,
+                                extension: ext,
+                                mimeType: mediaInfo.mimeType,
+                                fileUrl: resolvedUrl,
+                                videoUrl: resolvedUrl,
                                 textContent: exercise.textContent || exercise.solutionCode,
                                 solutionCode: exercise.solutionCode || exercise.textContent,
                                 isPremium: exercise.isPremium
@@ -702,7 +740,7 @@ export default function CorrectionView({
                             className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer"
                           >
                             <FileText size={11} />
-                            <span>Consulter</span>
+                            <span>Lire (.{ext})</span>
                           </button>
                         );
                       }
@@ -710,7 +748,7 @@ export default function CorrectionView({
                       // 5. Par défaut : PDF / Document
                       return (
                         <a
-                          href={getFileAccessUrl(exercise)}
+                          href={resolvedUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           onClick={(e) => handleViewDocument(exercise, e)}
@@ -916,17 +954,42 @@ export default function CorrectionView({
               </button>
             </div>
 
-            <div className="relative aspect-video rounded-xl overflow-hidden border border-slate-200 bg-black">
-              <iframe
-                src={getYouTubeEmbedUrl(activeVideoSolution.videoUrl)}
-                className="w-full aspect-video rounded-lg shadow-md border-0"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                allowFullScreen
-              />
-              <div className="absolute top-3 left-3 text-[9px] bg-black/70 text-gray-300 p-1 rounded font-mono select-none pointer-events-none tracking-wide">
-                🔒 PROPRIÉTÉ A-ZED INFO - REPRODUCTION ET ENREGISTREMENT INTERDITS
-              </div>
-            </div>
+            {(() => {
+              const videoSrc = getFileAccessUrl(activeVideoSolution) || activeVideoSolution.videoUrl || activeVideoSolution.fileUrl || "";
+              const ytId = extractYouTubeId(videoSrc);
+              const ytEmbed = ytId ? getYouTubeEmbedUrl(videoSrc) : null;
+              return (
+                <div className="relative aspect-video rounded-xl overflow-hidden border border-slate-200 bg-black">
+                  {ytEmbed ? (
+                    <iframe
+                      src={ytEmbed}
+                      title={activeVideoSolution.title}
+                      className="w-full h-full border-0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      allowFullScreen
+                    />
+                  ) : videoSrc ? (
+                    <video
+                      src={videoSrc}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      controlsList="nodownload"
+                      className="w-full h-full object-contain bg-black"
+                    >
+                      Votre navigateur ne supporte pas la lecture de cette vidéo.
+                    </video>
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-slate-400 text-xs font-semibold">
+                      Source vidéo indisponible
+                    </div>
+                  )}
+                  <div className="absolute top-3 left-3 text-[9px] bg-black/70 text-gray-300 p-1 rounded font-mono select-none pointer-events-none tracking-wide">
+                    🔒 PROPRIÉTÉ A-ZED INFO - REPRODUCTION ET ENREGISTREMENT INTERDITS
+                  </div>
+                </div>
+              );
+            })()}
 
             <div className="pt-3 border-t border-gray-150 flex justify-end gap-2">
               <button
@@ -938,7 +1001,7 @@ export default function CorrectionView({
               >
                 Fermer
               </button>
-              {activeVideoSolution.attachmentName && (
+              {activeVideoSolution.attachmentName && activeVideoSolution.attachmentName.toLowerCase().endsWith(".pdf") && (
                 <a
                   href={`/api/courses/pdf/${activeVideoSolution.id}`}
                   target="_blank"

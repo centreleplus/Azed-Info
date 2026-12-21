@@ -1,5 +1,6 @@
 import React, { useEffect } from "react";
 import ExerciceDetailModal, { ExerciseItem } from "./ExerciceDetailModal";
+import { resolveDocumentMediaInfo, getFileAccessUrl } from "../utils/documentAccess";
 
 interface DocumentViewerModalProps {
   document: ExerciseItem;
@@ -16,51 +17,37 @@ export default function DocumentViewerModal({
   userRole = "student",
   onGoToShop
 }: DocumentViewerModalProps) {
-  const fileName = document.filename || document.attachmentName || "";
-  const fileUrl = document.fileUrl || document.videoUrl || "";
-  const fileType = document.fileType || "";
+  const mediaInfo = resolveDocumentMediaInfo(document);
+  const resolvedUrl = getFileAccessUrl(document);
 
-  const isPythonFile =
-    fileName.toLowerCase().endsWith(".py") ||
-    fileUrl.toLowerCase().endsWith(".py") ||
-    fileType === "py";
-
-  const isTxtFile =
-    fileName.toLowerCase().endsWith(".txt") ||
-    fileUrl.toLowerCase().endsWith(".txt") ||
-    fileType === "txt";
-
-  const isImageFile =
-    fileName.toLowerCase().endsWith(".png") ||
-    fileName.toLowerCase().endsWith(".jpg") ||
-    fileName.toLowerCase().endsWith(".jpeg") ||
-    fileUrl.toLowerCase().endsWith(".png") ||
-    fileUrl.toLowerCase().endsWith(".jpg") ||
-    fileUrl.toLowerCase().endsWith(".jpeg") ||
-    ["png", "jpg", "jpeg"].includes(fileType.toLowerCase());
-
-  const imageExt = ["png", "jpg", "jpeg"].find(ext => 
-    fileName.toLowerCase().endsWith("." + ext) || 
-    fileUrl.toLowerCase().endsWith("." + ext) || 
-    fileType.toLowerCase() === ext
-  ) || "png";
+  const isInlineViewerResource =
+    mediaInfo.isPython || mediaInfo.isText || mediaInfo.isImage || mediaInfo.isVideo;
 
   const isUnlocked = !document.isPremium || isPremiumUser || userRole !== "student";
 
   useEffect(() => {
-    if ((isPythonFile || isTxtFile || isImageFile) && isUnlocked) {
-      window.dispatchEvent(new CustomEvent("open-document-viewer", { detail: { ...document, fileType: isImageFile ? imageExt : isPythonFile ? "py" : "txt" } }));
-      if (isPythonFile) {
-        window.dispatchEvent(new CustomEvent("open-python-code-viewer", { detail: document }));
-      } else if (isTxtFile) {
-        window.dispatchEvent(new CustomEvent("open-txt-document-viewer", { detail: document }));
+    if (isInlineViewerResource && isUnlocked) {
+      const enrichedDetail = {
+        ...document,
+        fileUrl: resolvedUrl || document.fileUrl,
+        videoUrl: resolvedUrl || document.videoUrl,
+        fileType: mediaInfo.extension,
+        fileFormat: mediaInfo.fileFormat,
+        extension: mediaInfo.extension,
+        mimeType: mediaInfo.mimeType,
+      };
+      window.dispatchEvent(new CustomEvent("open-document-viewer", { detail: enrichedDetail }));
+      if (mediaInfo.isPython) {
+        window.dispatchEvent(new CustomEvent("open-python-code-viewer", { detail: enrichedDetail }));
+      } else if (mediaInfo.isText) {
+        window.dispatchEvent(new CustomEvent("open-txt-document-viewer", { detail: enrichedDetail }));
       }
       window.location.hash = `#/student/viewer/${document.id}`;
       onClose();
     }
-  }, [isPythonFile, isTxtFile, isImageFile, imageExt, isUnlocked, document, onClose]);
+  }, [isInlineViewerResource, isUnlocked, document, resolvedUrl, mediaInfo.extension, mediaInfo.fileFormat, mediaInfo.mimeType, mediaInfo.isPython, mediaInfo.isText, onClose]);
 
-  if ((isPythonFile || isTxtFile || isImageFile) && isUnlocked) {
+  if (isInlineViewerResource && isUnlocked) {
     return null;
   }
 

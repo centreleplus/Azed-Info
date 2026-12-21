@@ -22,7 +22,7 @@ import usePagination from "../hooks/usePagination";
 import PaginationControls from "./PaginationControls";
 import ChapterTabsBar from "./student/ChapterTabsBar";
 import { useSyncedChapterOrderConfig, resolveChapterOrderForContext, sortChaptersBySyncedOrder } from "../utils/chapterOrder";
-import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, initializeGlobalDocuments, getGlobalDocuments, getGlobalCustomChapters } from "../utils/documentAccess";
+import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, initializeGlobalDocuments, getGlobalDocuments, getGlobalCustomChapters, normalizeDocumentDTO, resolveDocumentMediaInfo, verifyDocumentIntegrity } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, normalize, normalizePeriodKey, formatPeriodDisplayLabel } from "../utils/documentFilter";
 import { UserContext, getActiveUserSynced } from "./AuthContext";
 import { useRealtimeSync } from "../lib/useRealtimeSync";
@@ -187,7 +187,9 @@ export default function DevoirsView({
         return true;
       });
 
-      const mappedDevoirs: DevoirItem[] = uploadedDevoirs.map((course: any) => {
+      const mappedDevoirs: DevoirItem[] = uploadedDevoirs.map((rawCourse: any) => {
+        const course = normalizeDocumentDTO(rawCourse);
+        verifyDocumentIntegrity(course, "DevoirsView");
         const titleLower = (course.title || "").toLowerCase();
         let type: "Devoir de Contrôle" | "Devoir de Synthèse" | "Exercices d'Application" = "Exercices d'Application";
         let color = "amber";
@@ -201,6 +203,7 @@ export default function DevoirsView({
         }
 
         const resolvedModule = String(course.module || course.chapterTitle || course.chapter || "Fichiers").trim();
+        const resolvedUrl = getFileAccessUrl(course);
 
         return {
           ...course,
@@ -227,11 +230,18 @@ export default function DevoirsView({
           target: course.target,
           duration: course.duration || "",
           filename: course.attachmentName || course.fileName || "",
+          fileName: course.fileName || course.attachmentName || "",
           color,
-          description: course.textContent || "",
+          description: course.description || course.textContent || "",
           volume: course.volume,
           fileType: course.fileType,
-          fileUrl: getFileAccessUrl(course),
+          fileFormat: course.fileFormat,
+          extension: course.extension,
+          mimeType: course.mimeType,
+          storageKey: course.storageKey,
+          fileUrl: resolvedUrl,
+          videoUrl: resolvedUrl,
+          supportUrl: resolvedUrl,
           fileData: "",
           blobUrl: "",
           solutionCode: course.solutionCode,
@@ -273,6 +283,7 @@ export default function DevoirsView({
       rawType === "DOCUMENT_CREATED" ||
       rawType === "DOCUMENT_UPDATED" ||
       rawType === "DOCUMENT_DELETED" ||
+      rawType === "DOCUMENTS_REORDERED" ||
       rawType === "SYNC_NEW_DOCUMENT" ||
       rawType === "NEW_DOCUMENT_PUBLISHED" ||
       rawType === "DOCUMENT_UPDATED_GLOBAL" ||
@@ -312,7 +323,8 @@ export default function DevoirsView({
       }, 100);
     };
 
-    const mapDocToDevoirItem = (course: any): DevoirItem => {
+    const mapDocToDevoirItem = (rawCourse: any): DevoirItem => {
+      const course = normalizeDocumentDTO(rawCourse);
       const titleLower = (course.title || "").toLowerCase();
       let type: "Devoir de Contrôle" | "Devoir de Synthèse" | "Exercices d'Application" = "Exercices d'Application";
       let color = "amber";
@@ -350,12 +362,18 @@ export default function DevoirsView({
         target: course.target,
         duration: course.duration || "",
         filename: course.attachmentName || course.fileName || "",
+        fileName: course.fileName || course.attachmentName || "",
         color,
-        description: course.textContent || "",
+        description: course.description || course.textContent || "",
         volume: course.volume,
         fileType: course.fileType,
+        fileFormat: course.fileFormat,
+        extension: course.extension,
+        mimeType: course.mimeType,
+        storageKey: course.storageKey,
         fileUrl: resolvedUrl,
         videoUrl: resolvedUrl,
+        supportUrl: resolvedUrl,
         fileData: "",
         blobUrl: "",
         solutionCode: course.solutionCode,
@@ -583,24 +601,24 @@ export default function DevoirsView({
   };
 
   const handleOpenResourceDirect = (item: DevoirItem) => {
-    const fileName = item.filename || item.attachmentName || "";
-    const fileUrl = item.fileUrl || "";
-    const fileType = item.fileType || "";
+    const mediaInfo = resolveDocumentMediaInfo(item);
+    const resolvedUrl = getFileAccessUrl(item);
 
-    const isPython = fileName.toLowerCase().endsWith(".py") || fileUrl.toLowerCase().endsWith(".py") || fileType === "py";
-    const isTxt = fileName.toLowerCase().endsWith(".txt") || fileUrl.toLowerCase().endsWith(".txt") || fileType === "txt";
-    const isImg = ["png", "jpg", "jpeg"].includes(fileType.toLowerCase()) ||
-      fileName.toLowerCase().endsWith(".png") || fileName.toLowerCase().endsWith(".jpg") || fileName.toLowerCase().endsWith(".jpeg") ||
-      fileUrl.toLowerCase().endsWith(".png") || fileUrl.toLowerCase().endsWith(".jpg") || fileUrl.toLowerCase().endsWith(".jpeg");
-
-    const imgExt = ["png", "jpg", "jpeg"].find(e => fileName.toLowerCase().endsWith("." + e) || fileUrl.toLowerCase().endsWith("." + e) || fileType.toLowerCase() === e) || "png";
-
-    if (isPython || isTxt || isImg) {
-      window.dispatchEvent(new CustomEvent("open-document-viewer", { detail: { ...item, fileType: isImg ? imgExt : isPython ? "py" : "txt" } }));
-      if (isPython) {
-        window.dispatchEvent(new CustomEvent("open-python-code-viewer", { detail: item }));
-      } else if (isTxt) {
-        window.dispatchEvent(new CustomEvent("open-txt-document-viewer", { detail: item }));
+    if (mediaInfo.isPython || mediaInfo.isText || mediaInfo.isImage || mediaInfo.isVideo) {
+      const enrichedDetail = {
+        ...item,
+        fileUrl: resolvedUrl || item.fileUrl,
+        videoUrl: resolvedUrl || item.videoUrl,
+        fileType: mediaInfo.extension,
+        fileFormat: mediaInfo.fileFormat,
+        extension: mediaInfo.extension,
+        mimeType: mediaInfo.mimeType,
+      };
+      window.dispatchEvent(new CustomEvent("open-document-viewer", { detail: enrichedDetail }));
+      if (mediaInfo.isPython) {
+        window.dispatchEvent(new CustomEvent("open-python-code-viewer", { detail: enrichedDetail }));
+      } else if (mediaInfo.isText) {
+        window.dispatchEvent(new CustomEvent("open-txt-document-viewer", { detail: enrichedDetail }));
       }
       window.location.hash = `#/student/viewer/${item.id}`;
     } else {

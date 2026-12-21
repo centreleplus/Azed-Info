@@ -1,8 +1,7 @@
 import React from "react";
 import { Lock, FileText, Code, BookOpen, Video, Image as ImageIcon } from "lucide-react";
 import { ExerciseItem } from "./ExerciceDetailModal";
-import { getMediaType } from "../lib/buttonUtils";
-import { getFileAccessUrl, handleViewDocument } from "../utils/documentAccess";
+import { getFileAccessUrl, handleViewDocument, resolveDocumentMediaInfo } from "../utils/documentAccess";
 
 interface ResourceCardProps {
   key?: string;
@@ -22,51 +21,32 @@ export default function ResourceCard({
   userRole = "student",
   onGoToShop
 }: ResourceCardProps) {
-  const fileName = item.filename || item.attachmentName || item.title || "";
   const fileUrl = getFileAccessUrl(item);
-  const rawFileType = (item.fileType || "").toLowerCase();
+  const mediaInfo = resolveDocumentMediaInfo(item);
 
-  // Extract clean file extension with strict PDF override if title/filename/url contains 'pdf'
-  const isPdf =
-    rawFileType === "pdf" ||
-    fileName.toLowerCase().endsWith(".pdf") ||
-    fileUrl.toLowerCase().endsWith(".pdf") ||
-    (item.pdfUrl && item.pdfUrl.length > 0) ||
-    item.title?.toLowerCase().includes("pdf") ||
-    item.filename?.toLowerCase().includes("pdf") ||
-    item.attachmentName?.toLowerCase().includes("pdf");
-
-  const getCleanExt = (): string => {
-    if (isPdf) return "pdf";
-    if (rawFileType && rawFileType !== "course" && rawFileType !== "exercise") return rawFileType;
-    const path = fileName || fileUrl;
-    if (path.includes("youtube") || fileUrl.includes("youtube")) return "youtube";
-    const clean = path.split('?')[0].split('#')[0];
-    const parts = clean.split('.');
-    if (parts.length > 1) {
-      return parts.pop()!.toLowerCase();
-    }
-    return "txt";
-  };
-
-  const ext = getCleanExt();
-  const mediaDetection = getMediaType(item);
-
-  const isVideo = mediaDetection.isVideo;
-  const isPython = mediaDetection.isCode;
-  const isImage = ["png", "jpg", "jpeg", "webp"].includes(ext);
-  const isTxt = ext === "txt" && !isPdf && !isVideo && !isPython;
+  const ext = mediaInfo.extension || "pdf";
+  const isPdf = mediaInfo.isPdf;
+  const isVideo = mediaInfo.isVideo;
+  const isPython = mediaInfo.isPython;
+  const isImage = mediaInfo.isImage;
+  const isTxt = mediaInfo.isText;
 
   const handleOpenViewer = () => {
     const docId = item.id || item._id;
     if (docId) {
-      window.dispatchEvent(new CustomEvent("open-document-viewer", { 
-        detail: { 
-          ...item, 
-          fileUrl,
-          fileType: ext 
-        } 
-      }));
+      window.dispatchEvent(
+        new CustomEvent("open-document-viewer", {
+          detail: {
+            ...item,
+            fileUrl,
+            videoUrl: fileUrl || item.videoUrl,
+            fileType: ext,
+            fileFormat: mediaInfo.fileFormat,
+            extension: ext,
+            mimeType: mediaInfo.mimeType,
+          },
+        })
+      );
       window.location.hash = `#/student/viewer/${docId}`;
       return;
     }
@@ -135,10 +115,17 @@ export default function ResourceCard({
             </span>
           )}
 
-          {isVideo && (
+          {isImage && (
             <span className="text-[9px] font-bold bg-purple-100/90 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full flex items-center gap-1">
+              <ImageIcon size={10} />
+              <span>IMAGE (.{ext})</span>
+            </span>
+          )}
+
+          {isVideo && (
+            <span className="text-[9px] font-bold bg-indigo-100/90 text-indigo-800 border border-indigo-200 px-2 py-0.5 rounded-full flex items-center gap-1">
               <Video size={10} />
-              <span>VIDÉO ({ext.toUpperCase()})</span>
+              <span>VIDÉO (.{ext.toUpperCase()})</span>
             </span>
           )}
 
@@ -209,7 +196,15 @@ export default function ResourceCard({
           ) : (
             <button
               onClick={handleAction}
-              className="bg-purple-600 hover:bg-purple-700 text-white text-[10px] font-bold px-3.5 py-1.5 rounded-xl transition flex items-center gap-1 cursor-pointer shadow-xs active:scale-95"
+              className={`text-white text-[10px] font-bold px-3.5 py-1.5 rounded-xl transition flex items-center gap-1 cursor-pointer shadow-xs active:scale-95 ${
+                isPython
+                  ? "bg-violet-600 hover:bg-violet-700"
+                  : isVideo
+                  ? "bg-emerald-600 hover:bg-emerald-700"
+                  : isTxt
+                  ? "bg-blue-600 hover:bg-blue-700"
+                  : "bg-purple-600 hover:bg-purple-700"
+              }`}
             >
               {isVideo ? (
                 <Video size={11} />
@@ -220,7 +215,17 @@ export default function ResourceCard({
               ) : (
                 <FileText size={11} />
               )}
-              <span>Afficher (.{ext})</span>
+              <span>
+                {isPython
+                  ? "Exécuter (.py)"
+                  : isTxt
+                  ? "Lire (.txt)"
+                  : isVideo
+                  ? `Visionner (.${ext})`
+                  : isImage
+                  ? `Afficher (.${ext})`
+                  : `Consulter (.${ext})`}
+              </span>
             </button>
           )}
         </div>

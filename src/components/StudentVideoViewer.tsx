@@ -59,8 +59,12 @@ export const StudentVideoViewer: React.FC<StudentVideoViewerProps> = ({
   );
 
   const youtubeId = extractYouTubeId(rawVideoUrl);
-  const embedUrl = getYouTubeEmbedUrl(rawVideoUrl);
+  const embedUrl = youtubeId ? getYouTubeEmbedUrl(rawVideoUrl) : null;
   const thumbnailUrl = youtubeId ? getYouTubeThumbnailUrl(youtubeId) : null;
+  const isDirectVideoFile =
+    !youtubeId &&
+    Boolean(rawVideoUrl) &&
+    (rawVideoUrl.startsWith("/uploads/") || /\.(mp4|webm|ogg|mov)(\?.*)?$/i.test(rawVideoUrl));
 
   const isLocked = isPremiumResource && !isUserPremium;
 
@@ -76,7 +80,7 @@ export const StudentVideoViewer: React.FC<StudentVideoViewerProps> = ({
             <div className="flex items-center gap-2">
               <span className="inline-flex items-center gap-1 text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase tracking-wider bg-purple-50 text-purple-700 border border-purple-200">
                 <Video size={11} />
-                <span>Cours Vidéo YouTube</span>
+                <span>{isDirectVideoFile ? "Vidéo HD (.MP4)" : "Cours Vidéo YouTube"}</span>
               </span>
               {isPremiumResource && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-black px-2.5 py-0.5 rounded-full bg-amber-500 text-white shadow-xs">
@@ -143,12 +147,24 @@ export const StudentVideoViewer: React.FC<StudentVideoViewerProps> = ({
               <span className="text-[11px] font-bold text-white/80 drop-shadow-xs">Lecteur Vidéo Intégré • A-Zed Info</span>
             </div>
           </div>
+        ) : isDirectVideoFile ? (
+          /* NATIVE HTML5 VIDEO PLAYER FOR DIRECT UPLOADED MP4/WEBM */
+          <video
+            src={rawVideoUrl}
+            controls
+            playsInline
+            preload="metadata"
+            controlsList="nodownload"
+            className="w-full h-full object-contain bg-black"
+          >
+            Votre navigateur ne supporte pas la lecture de cette vidéo.
+          </video>
         ) : (
           /* NO VIDEO SOURCE AVAILABLE */
           <div className="flex flex-col items-center justify-center h-full text-slate-400 p-6 text-center space-y-2">
             <Video size={40} className="text-slate-600" />
-            <p className="text-sm font-semibold">Lien de la vidéo YouTube indisponible ou format non reconnu.</p>
-            <p className="text-xs text-slate-500">Veuillez renseigner un lien YouTube valide dans le panneau d'administration (ex: https://www.youtube.com/watch?v=... ou https://youtu.be/...).</p>
+            <p className="text-sm font-semibold">Source vidéo indisponible ou format non reconnu.</p>
+            <p className="text-xs text-slate-500">Veuillez renseigner un fichier vidéo (.mp4) ou un lien YouTube valide dans le panneau d'administration.</p>
           </div>
         )}
       </div>

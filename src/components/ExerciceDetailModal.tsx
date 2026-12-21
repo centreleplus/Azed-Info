@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { X, Lock, BookOpen, Code, FileText, Clock, Image as ImageIcon } from "lucide-react";
+import { X, Lock, BookOpen, Code, FileText, Clock, Image as ImageIcon, PlayCircle } from "lucide-react";
 import PythonCodeViewer from "./PythonCodeViewer";
-import { getFileAccessUrl, handleViewDocument } from "../utils/documentAccess";
+import { getFileAccessUrl, handleViewDocument, resolveDocumentMediaInfo } from "../utils/documentAccess";
 
 export interface ExerciseItem {
   id: string;
@@ -9,22 +9,38 @@ export interface ExerciseItem {
   title: string;
   type?: string;
   trimestre?: string;
+  trimester?: string;
+  module?: string;
+  chapterTitle?: string;
   grade?: string;
   duration?: string;
   filename?: string;
+  fileName?: string;
   attachmentName?: string;
   fileUrl?: string;
+  supportUrl?: string;
   url?: string;
   pdfUrl?: string;
   downloadUrl?: string;
   videoUrl?: string;
   fileType?: "pdf" | "py" | "mp4" | "txt" | string;
+  fileFormat?: string;
+  extension?: string;
+  mimeType?: string;
+  storageKey?: string;
   description?: string;
   textContent?: string;
   solutionCode?: string;
   volume?: string;
   questionsCount?: number;
   isPremium?: boolean;
+  allowedBadges?: string[];
+  allowedTiers?: string[];
+  targetTiers?: string[];
+  targetAudience?: string[];
+  requiredBadge?: string;
+  target?: any;
+  displayOrder?: number;
 }
 
 interface ExerciceDetailModalProps {
@@ -47,7 +63,7 @@ export default function ExerciceDetailModal({
   const isTechnicalFilename = (str?: string | null): boolean => {
     if (!str) return true;
     const s = str.trim().toLowerCase();
-    if (/\.(jpg|jpeg|png|webp|gif|svg|pdf|txt|py|mp4|mov|doc|docx)$/i.test(s)) {
+    if (/\.(jpg|jpeg|png|webp|gif|svg|pdf|txt|py|mp4|webm|mov|doc|docx)$/i.test(s)) {
       return true;
     }
     if (["document", "document.txt", "exercice.py", "image", "file", "support", "document d'apprentissage"].includes(s)) {
@@ -56,48 +72,33 @@ export default function ExerciceDetailModal({
     return false;
   };
 
-  const fileName = exercise.filename || exercise.attachmentName || "";
+  const fileName = exercise.filename || exercise.fileName || exercise.attachmentName || "";
   const fileUrl = getFileAccessUrl(exercise);
-  const fileType = exercise.fileType || "";
+  const mediaInfo = resolveDocumentMediaInfo(exercise);
 
-  const isPythonFile =
-    fileName.toLowerCase().endsWith(".py") ||
-    fileUrl.toLowerCase().endsWith(".py") ||
-    fileType === "py";
-
-  const isTxtFile =
-    fileName.toLowerCase().endsWith(".txt") ||
-    fileUrl.toLowerCase().endsWith(".txt") ||
-    fileType === "txt";
-
-  const isImageFile =
-    fileName.toLowerCase().endsWith(".png") ||
-    fileName.toLowerCase().endsWith(".jpg") ||
-    fileName.toLowerCase().endsWith(".jpeg") ||
-    fileUrl.toLowerCase().endsWith(".png") ||
-    fileUrl.toLowerCase().endsWith(".jpg") ||
-    fileUrl.toLowerCase().endsWith(".jpeg") ||
-    ["png", "jpg", "jpeg"].includes(fileType.toLowerCase());
-
-  const imageExt = ["png", "jpg", "jpeg"].find(ext => 
-    fileName.toLowerCase().endsWith("." + ext) || 
-    fileUrl.toLowerCase().endsWith("." + ext) || 
-    fileType.toLowerCase() === ext
-  ) || "png";
-
-  const isPdfFile =
-    fileName.toLowerCase().endsWith(".pdf") ||
-    fileUrl.toLowerCase().endsWith(".pdf") ||
-    fileType === "pdf" ||
-    (!isPythonFile && !isTxtFile && !isImageFile && (fileName.length === 0 || fileName.toLowerCase().endsWith(".pdf")));
+  const isPythonFile = mediaInfo.isPython;
+  const isTxtFile = mediaInfo.isText;
+  const isImageFile = mediaInfo.isImage;
+  const isVideoFile = mediaInfo.isVideo;
+  const imageExt = mediaInfo.extension || "png";
+  const isPdfFile = mediaInfo.isPdf;
 
   const handleOpenResource = () => {
-    if (isPythonFile || isTxtFile || isImageFile) {
-      window.dispatchEvent(new CustomEvent("open-document-viewer", { detail: { ...exercise, fileType: isImageFile ? imageExt : isPythonFile ? "py" : "txt" } }));
+    if (isPythonFile || isTxtFile || isImageFile || isVideoFile) {
+      const enrichedDetail = {
+        ...exercise,
+        fileUrl: fileUrl || exercise.fileUrl,
+        videoUrl: fileUrl || exercise.videoUrl,
+        fileType: mediaInfo.extension,
+        fileFormat: mediaInfo.fileFormat,
+        extension: mediaInfo.extension,
+        mimeType: mediaInfo.mimeType,
+      };
+      window.dispatchEvent(new CustomEvent("open-document-viewer", { detail: enrichedDetail }));
       if (isPythonFile) {
-        window.dispatchEvent(new CustomEvent("open-python-code-viewer", { detail: exercise }));
+        window.dispatchEvent(new CustomEvent("open-python-code-viewer", { detail: enrichedDetail }));
       } else if (isTxtFile) {
-        window.dispatchEvent(new CustomEvent("open-txt-document-viewer", { detail: exercise }));
+        window.dispatchEvent(new CustomEvent("open-txt-document-viewer", { detail: enrichedDetail }));
       }
       window.location.hash = `#/student/viewer/${exercise.id}`;
       onClose();
@@ -240,6 +241,11 @@ export default function ExerciceDetailModal({
                   <>
                     <ImageIcon size={14} />
                     <span>Afficher (.{imageExt})</span>
+                  </>
+                ) : isVideoFile ? (
+                  <>
+                    <PlayCircle size={14} />
+                    <span>Visionner (.{mediaInfo.extension || "mp4"})</span>
                   </>
                 ) : isPythonFile ? (
                   <>

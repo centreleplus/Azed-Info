@@ -28,6 +28,15 @@ export default function TextViewerPage({
   const [exercise, setExercise] = useState<ExerciseItem | null>(initialExercise || null);
   const [loading, setLoading] = useState<boolean>(!initialExercise && !!exerciseId);
   const [redirectCountdown, setRedirectCountdown] = useState<number>(5);
+  const [fetchedText, setFetchedText] = useState<string>("");
+
+  useEffect(() => {
+    if (initialExercise) {
+      setExercise(initialExercise);
+      setLoading(false);
+    }
+    setFetchedText("");
+  }, [initialExercise, exerciseId]);
 
   const effectiveUser = currentUser || (() => {
     try {
@@ -73,40 +82,66 @@ export default function TextViewerPage({
     }
   };
 
-  // Fetch text document if exerciseId was provided without exercise object
+  // Fetch real UTF-8 text when exerciseId is provided or when initialExercise lacks inline textContent
   useEffect(() => {
-    if (!initialExercise && exerciseId) {
-      setLoading(true);
-      fetch(`/api/courses/code/${exerciseId}`)
-        .then((res) => {
-          if (!res.ok) throw new Error("Impossible de charger le document texte");
-          return res.json();
-        })
-        .then((data) => {
-          setExercise({
-            id: data.id,
-            title: data.title || "Fiche / Document Texte",
-            filename: data.filename || `${exerciseId}.txt`,
-            textContent: data.code,
-            isPremium: data.isPremium,
-            targetAudience: data.targetAudience,
-            targetTiers: data.targetTiers,
-            allowedTiers: data.allowedTiers,
-            fileType: "txt"
-          });
-        })
-        .catch(() => {
-          // Fallback if network or item ID not found in server DB
-          setExercise({
-            id: exerciseId,
-            title: "Fiche d'Exercices & Résumé de Cours",
-            filename: `${exerciseId}.txt`,
-            textContent: `=========================================================\nPLATEFORME A-ZED INFO - SUPPORT PEDAGOGIQUE\nDocument Texte d'Apprentissage (.txt)\n=========================================================\n\n1. OBJECTIFS DU MODULE :\n- Assimiler les principes fondamentaux de l'algorithmique.\n- Maîtriser la structuration et la logique de programmation.\n- Appliquer les méthodes de résolution sur des cas pratiques.\n\n2. CONSEILS PRATIQUES DE REVISION :\n- Lisez attentivement l'énoncé de chaque problème.\n- Identifiez la nature des variables d'entrée et de sortie.\n- Décomposez les traitements complexes en sous-problèmes.\n- Effectuez un déroulement manuel avant l'écriture sur machine.\n\n3. RAPPELS DE SYNTAXE :\n- Affectation : variable = valeur\n- Condition : Si <condition> Alors ... Sinon ... FinSi\n- Boucle : Pour i de 1 à N Faire ... FinPour\n\n=========================================================\nDocument officiel protégé - A-Zed Info © Tout droit réservé.\n=========================================================`,
-            fileType: "txt"
-          });
-        })
-        .finally(() => setLoading(false));
+    const targetId = exerciseId || initialExercise?.id;
+    const hasInline = Boolean((initialExercise?.textContent || initialExercise?.solutionCode || "").trim());
+    if (!targetId || (initialExercise && hasInline)) {
+      return;
     }
+
+    let cancelled = false;
+    setLoading(true);
+
+    const loadTextUtf8 = async () => {
+      try {
+        const res = await fetch(`/api/courses/code/${encodeURIComponent(String(targetId))}`);
+        if (res.ok) {
+          const data = await res.json();
+          const textStr = String(data?.textContent || data?.code || data?.solutionCode || "");
+          if (!cancelled) {
+            if (!initialExercise) {
+              setExercise({
+                ...data,
+                id: data.id || targetId,
+                title: data.title || "Fiche / Document Texte",
+                filename: data.filename || data.fileName || `${targetId}.txt`,
+                textContent: textStr,
+                fileUrl: data.fileUrl || data.videoUrl || "",
+                isPremium: data.isPremium,
+                allowedBadges: data.allowedBadges || data.allowedTiers,
+                targetAudience: data.targetAudience,
+                targetTiers: data.targetTiers,
+                allowedTiers: data.allowedTiers,
+                fileType: "txt"
+              });
+            }
+            if (textStr) {
+              setFetchedText(textStr);
+              return;
+            }
+          }
+        }
+        const directUrl = initialExercise?.fileUrl || initialExercise?.videoUrl || "";
+        if (directUrl && (directUrl.startsWith("/uploads/") || /^https?:\/\//i.test(directUrl))) {
+          const directRes = await fetch(directUrl);
+          if (directRes.ok) {
+            const buf = await directRes.arrayBuffer();
+            const decoded = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+            if (!cancelled) setFetchedText(decoded);
+          }
+        }
+      } catch {
+        // Keep graceful empty message instead of dummy content
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadTextUtf8();
+    return () => {
+      cancelled = true;
+    };
   }, [initialExercise, exerciseId]);
 
   // Block copy, cut, context menu, and keyboard inspection shortcuts
@@ -155,7 +190,7 @@ export default function TextViewerPage({
   const isTechnicalFilename = (str?: string | null): boolean => {
     if (!str) return true;
     const s = str.trim().toLowerCase();
-    if (/\.(jpg|jpeg|png|webp|gif|svg|pdf|txt|py|mp4|mov|doc|docx)$/i.test(s)) {
+    if (/\.(jpg|jpeg|png|webp|gif|svg|pdf|txt|py|mp4|webm|mov|doc|docx)$/i.test(s)) {
       return true;
     }
     if (["document", "document.txt", "exercice.py", "image", "file", "support", "document d'apprentissage"].includes(s)) {
@@ -164,7 +199,6 @@ export default function TextViewerPage({
     return false;
   };
 
-  const fileName = activeEx?.filename || activeEx?.attachmentName || "document.txt";
   const hasCleanTitle = Boolean(activeEx?.title && !isTechnicalFilename(activeEx.title));
   const title = hasCleanTitle ? activeEx!.title : (activeEx?.module && activeEx.module !== "Général" ? `Support : ${activeEx.module}` : "Document Texte Pédagogique");
   const moduleName = activeEx?.module || activeEx?.type || "Général";
@@ -181,18 +215,7 @@ export default function TextViewerPage({
 
   const studentTier = normalizeBadgeName(getStudentActiveTier(effectiveUser));
 
-  const rawText = activeEx?.textContent || activeEx?.solutionCode || activeEx?.description || `=========================================================
-PLATEFORME A-ZED INFO - SUPPORT D'APPRENTISSAGE (.TXT)
-Fichier : ${fileName}
-=========================================================
-
-CONTENU DU DOCUMENT :
-Ce document contient la fiche de synthèse, les consignes et le support de travail pour cet exercice.
-
-- Respectez la méthodologie d'analyse.
-- Vérifiez la validité de vos algorithmes.
-- Référez-vous aux corrections détaillées sur la plateforme A-Zed Info.
-`;
+  const rawText = activeEx?.textContent || activeEx?.solutionCode || fetchedText || activeEx?.description || "Contenu du document texte non disponible.";
 
   return (
     <div 

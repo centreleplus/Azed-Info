@@ -28,6 +28,15 @@ export default function PythonViewerPage({
   const [exercise, setExercise] = useState<ExerciseItem | null>(initialExercise || null);
   const [loading, setLoading] = useState<boolean>(!initialExercise && !!exerciseId);
   const [redirectCountdown, setRedirectCountdown] = useState<number>(5);
+  const [fetchedCode, setFetchedCode] = useState<string>("");
+
+  useEffect(() => {
+    if (initialExercise) {
+      setExercise(initialExercise);
+      setLoading(false);
+    }
+    setFetchedCode("");
+  }, [initialExercise, exerciseId]);
 
   const effectiveUser = currentUser || (() => {
     try {
@@ -73,40 +82,67 @@ export default function PythonViewerPage({
     }
   };
 
-  // Fetch code if exerciseId was provided without exercise object
+  // Fetch UTF-8 code when exerciseId is provided or when initialExercise has no inline solutionCode/textContent
   useEffect(() => {
-    if (!initialExercise && exerciseId) {
-      setLoading(true);
-      fetch(`/api/courses/code/${exerciseId}`)
-        .then((res) => {
-          if (!res.ok) throw new Error("Impossible de charger le code source");
-          return res.json();
-        })
-        .then((data) => {
-          setExercise({
-            id: data.id,
-            title: data.title || "Exercice Python",
-            filename: data.filename || `${exerciseId}.py`,
-            solutionCode: data.code,
-            isPremium: data.isPremium,
-            targetAudience: data.targetAudience,
-            targetTiers: data.targetTiers,
-            allowedTiers: data.allowedTiers,
-            fileType: "py"
-          });
-        })
-        .catch(() => {
-          // Fallback if network or item ID not found in server DB
-          setExercise({
-            id: exerciseId,
-            title: "Exercice Pratique Python",
-            filename: `${exerciseId}.py`,
-            solutionCode: `# =========================================================\n# Code Source Python - A-Zed Info\n# =========================================================\n\ndef executer_exercice():\n    print("Code source Python en cours d'exécution...")\n\nif __name__ == "__main__":\n    executer_exercice()`,
-            fileType: "py"
-          });
-        })
-        .finally(() => setLoading(false));
+    const targetId = exerciseId || initialExercise?.id;
+    const hasInline = Boolean((initialExercise?.solutionCode || initialExercise?.textContent || "").trim());
+    if (!targetId || (initialExercise && hasInline)) {
+      return;
     }
+
+    let cancelled = false;
+    setLoading(true);
+
+    const loadPythonUtf8 = async () => {
+      try {
+        const res = await fetch(`/api/courses/code/${encodeURIComponent(String(targetId))}`);
+        if (res.ok) {
+          const data = await res.json();
+          const codeStr = String(data?.code || data?.solutionCode || data?.textContent || "");
+          if (!cancelled) {
+            if (!initialExercise) {
+              setExercise({
+                ...data,
+                id: data.id || targetId,
+                title: data.title || "Exercice Python",
+                filename: data.filename || data.fileName || `${targetId}.py`,
+                solutionCode: codeStr,
+                textContent: data.textContent || codeStr,
+                fileUrl: data.fileUrl || data.videoUrl || "",
+                isPremium: data.isPremium,
+                allowedBadges: data.allowedBadges || data.allowedTiers,
+                targetAudience: data.targetAudience,
+                targetTiers: data.targetTiers,
+                allowedTiers: data.allowedTiers,
+                fileType: "py"
+              });
+            }
+            if (codeStr) {
+              setFetchedCode(codeStr);
+              return;
+            }
+          }
+        }
+        const directUrl = initialExercise?.fileUrl || initialExercise?.videoUrl || "";
+        if (directUrl && (directUrl.startsWith("/uploads/") || /^https?:\/\//i.test(directUrl))) {
+          const directRes = await fetch(directUrl);
+          if (directRes.ok) {
+            const buf = await directRes.arrayBuffer();
+            const decoded = new TextDecoder("utf-8", { fatal: false }).decode(buf);
+            if (!cancelled) setFetchedCode(decoded);
+          }
+        }
+      } catch {
+        // Keep graceful empty state rather than overwriting with fake demo code
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    loadPythonUtf8();
+    return () => {
+      cancelled = true;
+    };
   }, [initialExercise, exerciseId]);
 
   // Block copy, cut, context menu, and keyboard inspection shortcuts
@@ -155,7 +191,7 @@ export default function PythonViewerPage({
   const isTechnicalFilename = (str?: string | null): boolean => {
     if (!str) return true;
     const s = str.trim().toLowerCase();
-    if (/\.(jpg|jpeg|png|webp|gif|svg|pdf|txt|py|mp4|mov|doc|docx)$/i.test(s)) {
+    if (/\.(jpg|jpeg|png|webp|gif|svg|pdf|txt|py|mp4|webm|mov|doc|docx)$/i.test(s)) {
       return true;
     }
     if (["document", "document.txt", "exercice.py", "image", "file", "support", "document d'apprentissage"].includes(s)) {
@@ -164,7 +200,7 @@ export default function PythonViewerPage({
     return false;
   };
 
-  const fileName = activeEx?.filename || activeEx?.attachmentName || "exercice.py";
+  const fileName = activeEx?.filename || activeEx?.fileName || activeEx?.attachmentName || "exercice.py";
   const hasCleanTitle = Boolean(activeEx?.title && !isTechnicalFilename(activeEx.title));
   const title = hasCleanTitle ? activeEx!.title : (activeEx?.module && activeEx.module !== "Général" ? `Support : ${activeEx.module}` : "Code Source Python");
 
@@ -180,39 +216,7 @@ export default function PythonViewerPage({
 
   const studentTier = normalizeBadgeName(getStudentActiveTier(effectiveUser));
 
-  const rawCode = activeEx?.solutionCode || activeEx?.textContent || `# =========================================================
-# Plateforme A-Zed Info - Support d'Apprentissage
-# Module : Algorithmique & Programmation Python
-# Fichier : ${fileName}
-# =========================================================
-
-def executer_exercice():
-    """
-    Exemple de démonstration de code Python sécurisé.
-    Ce code est protégé contre la copie et le téléchargement direct.
-    """
-    print("=== DEVOIR / EXERCICE PRATIQUE PYTHON ===")
-    
-    # Structure de données
-    notes = [14.5, 18.0, 12.25, 16.5, 19.0]
-    
-    # Calcul de la moyenne
-    somme = sum(notes)
-    moyenne = somme / len(notes)
-    
-    print(f"Nombre d'évaluations : {len(notes)}")
-    print(f"Moyenne générale calculée : {moyenne:.2f}/20")
-    
-    if moyenne >= 16:
-        print("Mention : Très Bien (Élève certifié A-Zed Info)")
-    elif moyenne >= 12:
-        print("Mention : Assez Bien")
-    else:
-        print("Mention : En cours de consolidation")
-
-if __name__ == "__main__":
-    executer_exercice()
-`;
+  const rawCode = activeEx?.solutionCode || activeEx?.textContent || fetchedCode || "# Aucun code source Python disponible pour ce document.";
 
   const lines = rawCode.split("\n");
 

@@ -6,7 +6,7 @@ import PaginationControls from "./PaginationControls";
 import ChapterTabsBar from "./student/ChapterTabsBar";
 import { useSyncedChapterOrderConfig, resolveChapterOrderForContext, sortChaptersBySyncedOrder } from "../utils/chapterOrder";
 import { useSettings } from "./SettingsContext";
-import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments, getGlobalCustomChapters } from "../utils/documentAccess";
+import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, handleViewDocument, resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments, getGlobalCustomChapters, normalizeDocumentDTO, resolveDocumentMediaInfo, verifyDocumentIntegrity } from "../utils/documentAccess";
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeString, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
 import { UserContext, getActiveUserSynced } from "./AuthContext";
 import ShimmerSkeleton from "./ui/ShimmerSkeleton";
@@ -206,11 +206,14 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
       const finalCourses: CourseItem[] = mergedRaw
         .filter((item: any) => item && item.id && !deletedIds.has(String(item.id)))
         .map((item: any) => {
-          const resolvedUrl = getFileAccessUrl(item);
+          const normalized = normalizeDocumentDTO(item);
+          const resolvedUrl = getFileAccessUrl(normalized);
+          verifyDocumentIntegrity(normalized, "CoursView");
           return {
-            ...item,
+            ...normalized,
             videoUrl: resolvedUrl,
             fileUrl: resolvedUrl,
+            supportUrl: resolvedUrl,
             fileData: "",
             blobUrl: ""
           } as CourseItem;
@@ -249,6 +252,7 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
       rawType === "DOCUMENT_CREATED" ||
       rawType === "DOCUMENT_UPDATED" ||
       rawType === "DOCUMENT_DELETED" ||
+      rawType === "DOCUMENTS_REORDERED" ||
       rawType === "SYNC_NEW_DOCUMENT" ||
       rawType === "NEW_DOCUMENT_PUBLISHED" ||
       rawType === "DOCUMENT_UPDATED_GLOBAL" ||
@@ -306,13 +310,14 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
       }
 
       if ((action === "CREATE" || action === "UPDATE") && detail.document) {
-        const doc = detail.document;
+        const doc = normalizeDocumentDTO(detail.document);
         const resolvedUrl = getFileAccessUrl(doc);
         const mappedDoc: CourseItem = {
           ...doc,
           id: String(doc.id),
           videoUrl: resolvedUrl,
           fileUrl: resolvedUrl,
+          supportUrl: resolvedUrl,
           fileData: "",
           blobUrl: ""
         };
@@ -547,24 +552,10 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
           {paginatedCourses.map((course) => {
             const isLocked = false;
 
-            // Determine course file type dynamically
-            const getFileType = (c: CourseItem) => {
-              if (c.fileType) return c.fileType.toLowerCase();
-              const name = (c.attachmentName || "").toLowerCase();
-              const url = (c.videoUrl || "").toLowerCase();
-              if (name.endsWith(".png") || url.endsWith(".png")) return "png";
-              if (name.endsWith(".jpg") || url.endsWith(".jpg")) return "jpg";
-              if (name.endsWith(".jpeg") || url.endsWith(".jpeg")) return "jpeg";
-              if (name.endsWith(".webp") || url.endsWith(".webp")) return "webp";
-              if (name.endsWith(".py") || url.endsWith(".py")) return "py";
-              if (name.endsWith(".txt") || url.endsWith(".txt")) return "txt";
-              if (name.endsWith(".pdf") || url.endsWith(".pdf")) return "pdf";
-              if (name.endsWith(".mp4") || url.endsWith(".mp4")) return "mp4";
-              if (c.videoUrl) return "mp4";
-              if (c.attachmentName) return "pdf";
-              return "mp4";
-            };
-            const fileType = getFileType(course);
+            // Determine canonical course media type without destructive mutation
+            const mediaInfo = resolveDocumentMediaInfo(course);
+            const fileType = mediaInfo.extension;
+            const resolvedCourseUrl = getFileAccessUrl(course);
 
             // Dynamic CMS configuration for the Recursivité course card
             const isRecursivite = course.title.toLowerCase().includes("récursivité");
@@ -653,17 +644,22 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
                         <Lock size={12} />
                         <span>Débloquer</span>
                       </button>
-                    ) : ["png", "jpg", "jpeg", "webp"].includes(fileType) ? (
+                    ) : mediaInfo.isImage ? (
                       <button
                         onClick={() => {
                           const detail = {
+                            ...course,
                             id: course.id,
                             title: course.title,
                             module: course.module || "Général",
-                            category: "Fiches & Cours",
-                            filename: course.attachmentName || `cours.${fileType}`,
+                            category: course.category || "Fiches & Cours",
+                            filename: course.attachmentName || mediaInfo.fileName || `cours.${fileType}`,
                             fileType: fileType,
-                            fileUrl: course.videoUrl,
+                            fileFormat: mediaInfo.fileFormat,
+                            extension: fileType,
+                            mimeType: mediaInfo.mimeType,
+                            fileUrl: resolvedCourseUrl,
+                            videoUrl: resolvedCourseUrl,
                             isPremium: course.isPremium
                           };
                           window.dispatchEvent(new CustomEvent("open-document-viewer", { detail }));
@@ -674,16 +670,22 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
                         <ImageIcon size={12} />
                         <span>Afficher (.{fileType})</span>
                       </button>
-                    ) : fileType === "py" ? (
+                    ) : mediaInfo.isPython ? (
                       <button
                         onClick={() => {
                           const detail = {
+                            ...course,
                             id: course.id,
                             title: course.title,
                             module: course.module || "Général",
-                            category: "Fiches & Cours",
-                            filename: course.attachmentName || "cours.py",
+                            category: course.category || "Fiches & Cours",
+                            filename: course.attachmentName || mediaInfo.fileName || "cours.py",
                             fileType: "py",
+                            fileFormat: "PY",
+                            extension: "py",
+                            mimeType: mediaInfo.mimeType,
+                            fileUrl: resolvedCourseUrl,
+                            videoUrl: resolvedCourseUrl,
                             textContent: course.solutionCode || course.textContent,
                             solutionCode: course.solutionCode || course.textContent,
                             isPremium: course.isPremium
@@ -696,16 +698,22 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
                         <Terminal size={12} />
                         <span>Exécuter (.py)</span>
                       </button>
-                    ) : fileType === "txt" ? (
+                    ) : mediaInfo.isText ? (
                       <button
                         onClick={() => {
                           const detail = {
+                            ...course,
                             id: course.id,
                             title: course.title,
                             module: course.module || "Général",
-                            category: "Fiches & Cours",
-                            filename: course.attachmentName || "cours.txt",
-                            fileType: "txt",
+                            category: course.category || "Fiches & Cours",
+                            filename: course.attachmentName || mediaInfo.fileName || "cours.txt",
+                            fileType: fileType,
+                            fileFormat: mediaInfo.fileFormat,
+                            extension: fileType,
+                            mimeType: mediaInfo.mimeType,
+                            fileUrl: resolvedCourseUrl,
+                            videoUrl: resolvedCourseUrl,
                             textContent: course.textContent || course.solutionCode,
                             solutionCode: course.solutionCode || course.textContent,
                             isPremium: course.isPremium
@@ -716,11 +724,11 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
                         className="px-3.5 py-1.5 rounded-lg font-bold flex items-center gap-1 bg-blue-600 text-white hover:bg-blue-700 cursor-pointer text-xs"
                       >
                         <FileText size={12} />
-                        <span>Lire (.txt)</span>
+                        <span>Lire (.{fileType})</span>
                       </button>
-                    ) : fileType === "pdf" ? (
+                    ) : mediaInfo.isPdf ? (
                       <a
-                        href={getFileAccessUrl(course)}
+                        href={resolvedCourseUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={(e) => handleViewDocument(course, e)}
@@ -737,14 +745,18 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
                             return;
                           }
                           const detail = {
+                            ...course,
                             id: course.id,
                             title: course.title,
                             module: course.module || "Général",
-                            category: "Fiches & Cours",
-                            filename: course.attachmentName || "video.mp4",
-                            fileType: "mp4",
-                            fileUrl: course.videoUrl,
-                            videoUrl: course.videoUrl,
+                            category: course.category || "Fiches & Cours",
+                            filename: course.attachmentName || mediaInfo.fileName || `video.${fileType || "mp4"}`,
+                            fileType: fileType || "mp4",
+                            fileFormat: mediaInfo.fileFormat || "MP4",
+                            extension: fileType || "mp4",
+                            mimeType: mediaInfo.mimeType,
+                            fileUrl: resolvedCourseUrl,
+                            videoUrl: resolvedCourseUrl,
                             isPremium: course.isPremium
                           };
                           window.dispatchEvent(new CustomEvent("open-document-viewer", { detail }));
@@ -753,7 +765,7 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
                         className="px-3.5 py-1.5 rounded-lg font-bold flex items-center gap-1 bg-[#10B981] text-white hover:bg-[#0da673] cursor-pointer text-xs"
                       >
                         <Video size={12} />
-                        <span>Visionner (.mp4)</span>
+                        <span>Visionner (.{fileType || "mp4"})</span>
                       </button>
                     )}
                   </div>

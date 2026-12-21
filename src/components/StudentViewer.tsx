@@ -1,10 +1,32 @@
-import React, { useEffect, useState } from "react";
-import { ShieldCheck, FileText, Code, BookOpen, Lock, Video, Image as ImageIcon, Sparkles, ArrowRight, ShieldAlert, ChevronRight } from "lucide-react";
+import React, { useEffect, useState, useMemo } from "react";
+import {
+  ShieldCheck,
+  FileText,
+  Code,
+  BookOpen,
+  Lock,
+  Video,
+  Image as ImageIcon,
+  Sparkles,
+  ArrowRight,
+  ShieldAlert,
+  ChevronRight,
+  ZoomIn,
+  ZoomOut,
+  RotateCw,
+  AlertCircle,
+} from "lucide-react";
 import { extractYouTubeId, getYouTubeEmbedUrl } from "../lib/youtube";
 import { ExerciseItem } from "./ExerciceDetailModal";
 import BackButton from "./BackButton";
-import { isDocumentAllowedForStudent, getStudentActiveTier } from "../utils/documentAccess";
-import { hasAccess, normalizeBadgeName } from "../config/badges";
+import {
+  isDocumentAllowedForStudent,
+  getStudentActiveTier,
+  getFileAccessUrl,
+  resolveDocumentMediaInfo,
+  verifyDocumentIntegrity,
+} from "../utils/documentAccess";
+import { normalizeBadgeName } from "../config/badges";
 import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 export interface StudentViewerProps {
@@ -19,12 +41,6 @@ export interface StudentViewerProps {
 
 export type DocumentViewerProps = StudentViewerProps;
 
-const getFileExtension = (filename: string = '') => {
-  if (!filename) return '';
-  const clean = filename.split('?')[0].split('#')[0];
-  return clean.slice(((clean.lastIndexOf(".") - 1) >>> 0) + 2).toLowerCase();
-};
-
 export const StudentViewer: React.FC<StudentViewerProps> = ({
   exercise: initialExercise,
   resourceId,
@@ -37,6 +53,25 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
   const [exercise, setExercise] = useState<ExerciseItem | null>(initialExercise || null);
   const [loading, setLoading] = useState<boolean>(!initialExercise && !!resourceId);
   const [redirectCountdown, setRedirectCountdown] = useState<number>(5);
+  const [fetchedText, setFetchedText] = useState<string>("");
+  const [loadingText, setLoadingText] = useState<boolean>(false);
+  const [textError, setTextError] = useState<string>("");
+  const [imgError, setImgError] = useState<boolean>(false);
+  const [imgRetryKey, setImgRetryKey] = useState<number>(0);
+  const [imgZoomed, setImgZoomed] = useState<boolean>(false);
+  const [videoError, setVideoError] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialExercise) {
+      setExercise(initialExercise);
+      setLoading(false);
+    }
+    setFetchedText("");
+    setTextError("");
+    setImgError(false);
+    setImgZoomed(false);
+    setVideoError(false);
+  }, [initialExercise, resourceId]);
 
   const effectiveUser = currentUser || (() => {
     try {
@@ -82,58 +117,63 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
     }
   };
 
-  // Fetch document content if resourceId was provided without exercise object
+  // Fetch document metadata & UTF-8 content if resourceId was provided without exercise object
   useEffect(() => {
     if (!initialExercise && resourceId) {
+      let cancelled = false;
       setLoading(true);
-      fetch(`/api/courses/code/${resourceId}`)
+      fetch(`/api/courses/code/${encodeURIComponent(resourceId)}`)
         .then((res) => {
           if (!res.ok) throw new Error("Impossible de charger le document");
           return res.json();
         })
         .then((data) => {
-          const fn = data.filename || data.attachmentName || `${resourceId}.txt`;
-          const url = data.fileUrl || data.videoUrl || data.imageUrl || "";
-          const ft = (data.fileType || "").toLowerCase();
-
-          const fnExt = getFileExtension(fn);
-          const urlExt = getFileExtension(url);
-          const isImg = ['png', 'jpg', 'jpeg', 'webp'].includes(fnExt) || ['png', 'jpg', 'jpeg', 'webp'].includes(urlExt) || ['png', 'jpg', 'jpeg', 'webp'].includes(ft);
-          const imgExt = ['png', 'jpg', 'jpeg', 'webp'].find(e => e === fnExt || e === urlExt || e === ft) || "png";
-
+          if (cancelled) return;
+          const media = resolveDocumentMediaInfo(data);
           setExercise({
+            ...data,
             id: data.id || resourceId,
             title: data.title || "Document Pédagogique",
-            filename: fn,
-            textContent: data.code || data.content || data.textContent || "",
-            solutionCode: data.code,
-            videoUrl: url,
-            fileUrl: url,
+            filename: data.filename || data.fileName || data.attachmentName || `${resourceId}.${media.extension}`,
+            attachmentName: data.attachmentName || data.fileName || data.filename,
+            textContent: data.textContent || data.code || data.content || "",
+            solutionCode: data.solutionCode || (media.isPython ? data.code : "") || "",
+            videoUrl: media.url,
+            fileUrl: media.url,
+            supportUrl: media.url,
+            fileType: media.extension,
+            fileFormat: media.fileFormat,
+            extension: media.extension,
+            mimeType: media.mimeType,
             isPremium: data.isPremium,
+            allowedBadges: data.allowedBadges || data.allowedTiers,
             targetAudience: data.targetAudience,
             targetTiers: data.targetTiers,
             allowedTiers: data.allowedTiers,
-            fileType: data.fileType || (isImg ? imgExt : fn.endsWith(".mp4") ? "mp4" : fn.endsWith(".py") ? "py" : "txt")
           });
         })
         .catch(() => {
-          // Fallback template
-          const ext = getFileExtension(resourceId);
-          const isImg = ['png', 'jpg', 'jpeg', 'webp'].includes(ext);
-          const isPy = ext === "py" || resourceId.includes("py");
-          const isVideo = ext === "mp4" || resourceId.includes("mp4");
+          if (cancelled) return;
+          const directUrl = (resourceId.startsWith("/uploads/") || resourceId.startsWith("http")) ? resourceId : "";
+          const media = resolveDocumentMediaInfo({ id: resourceId, fileUrl: directUrl, filename: resourceId });
           setExercise({
             id: resourceId,
             title: "Support Pédagogique d'Apprentissage",
-            filename: isImg ? `image_document.${ext || 'png'}` : isVideo ? "cours_video.mp4" : isPy ? "solution_exercice.py" : "fiche_de_cours.txt",
-            fileUrl: (resourceId.startsWith("/uploads/") || resourceId.startsWith("http")) ? resourceId : "",
-            textContent: isPy 
-              ? `# =========================================================\n# PLATEFORME A-ZED INFO - CODE SOURCE OFFICIEL (.py)\n# =========================================================\n\ndef solution_exercice():\n    """\n    Algorithme de résolution d'exercice A-Zed Info\n    """\n    print("Initialisation du traitement...")\n    data = [10, 20, 30, 40, 50]\n    res = [x * 2 for x in data if x > 15]\n    return res\n\nif __name__ == "__main__":\n    resultat = solution_exercice()\n    print("Résultat calculé :", resultat)\n`
-              : `=========================================================\nPLATEFORME A-ZED INFO - FICHE PEDAGOGIQUE (.txt)\n=========================================================\n\n1. OBJECTIFS DU MODULE :\n- Assimiler les principes fondamentaux de l'algorithmique.\n- Maîtriser la structuration et la logique de programmation.\n- Appliquer les méthodes de résolution sur des cas pratiques.\n\n2. RAPPELS PÉDAGOGIQUES ET MÉTHODOLOGIE :\n- Lisez attentivement l'énoncé de chaque problème.\n- Identifiez la nature des variables d'entrée et de sortie.\n- Décomposez les traitements complexes en sous-problèmes.\n\n=========================================================\nDocument officiel protégé - A-Zed Info © Tout droit réservé.\n=========================================================`,
-            fileType: isImg ? (ext || "png") : isVideo ? "mp4" : isPy ? "py" : "txt"
+            filename: media.fileName || `document.${media.extension}`,
+            fileUrl: directUrl,
+            fileType: media.extension,
+            fileFormat: media.fileFormat,
+            extension: media.extension,
+            mimeType: media.mimeType,
+            textContent: "",
           });
         })
-        .finally(() => setLoading(false));
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+      return () => {
+        cancelled = true;
+      };
     }
   }, [initialExercise, resourceId]);
 
@@ -161,22 +201,97 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
   const activeEx = exercise || initialExercise;
   const isAllowed = !activeEx || isDocumentAllowedForStudent(activeEx, effectiveUser);
 
-  // Safeguard: If a PDF resource ever lands in StudentViewer, open native PDF in _blank and return back
+  const mediaInfo = useMemo(() => {
+    const fallbackUrl = resourceId && (resourceId.startsWith("/uploads/") || resourceId.startsWith("http")) ? resourceId : "";
+    return resolveDocumentMediaInfo(activeEx || { id: resourceId, fileUrl: fallbackUrl });
+  }, [activeEx, resourceId]);
+
+  const fileUrl = useMemo(() => {
+    if (activeEx) {
+      const resolved = getFileAccessUrl(activeEx);
+      if (resolved) return resolved;
+    }
+    return mediaInfo.url || (resourceId && (resourceId.startsWith("/uploads/") || resourceId.startsWith("http")) ? resourceId : "");
+  }, [activeEx, mediaInfo.url, resourceId]);
+
   useEffect(() => {
     if (activeEx) {
-      const fn = activeEx.filename || activeEx.attachmentName || activeEx.title || "";
-      const url = activeEx.fileUrl || activeEx.url || activeEx.pdfUrl || "";
-      const ft = (activeEx.fileType || "").toLowerCase();
-      const isPdfDoc = ft === "pdf" || fn.toLowerCase().endsWith(".pdf") || url.toLowerCase().endsWith(".pdf") || fn.toLowerCase().includes("pdf") || activeEx.title?.toLowerCase().includes("pdf");
-      if (isPdfDoc) {
-        const targetPdfUrl = url || activeEx.pdfUrl || (activeEx.id ? `/api/courses/pdf/${activeEx.id}` : "");
-        if (targetPdfUrl) {
-          window.open(targetPdfUrl, '_blank', 'noopener,noreferrer');
-        }
-        handleBack();
-      }
+      verifyDocumentIntegrity(activeEx, "StudentViewer");
     }
   }, [activeEx]);
+
+  // Safeguard: If a genuine PDF resource lands in StudentViewer, open native PDF in _blank and return back
+  useEffect(() => {
+    if (activeEx && mediaInfo.isPdf) {
+      const targetPdfUrl = fileUrl || (activeEx.id ? `/api/courses/pdf/${activeEx.id}` : "");
+      if (targetPdfUrl) {
+        window.open(targetPdfUrl, "_blank", "noopener,noreferrer");
+      }
+      handleBack();
+    }
+  }, [activeEx, mediaInfo.isPdf, fileUrl]);
+
+  // Auto-fetch UTF-8 source content for Python (.py) or Text (.txt) documents when not already inline
+  const inlineTextContent = useMemo(() => {
+    if (!activeEx) return "";
+    if (mediaInfo.isPython) {
+      return activeEx.solutionCode || activeEx.textContent || "";
+    }
+    if (mediaInfo.isText) {
+      return activeEx.textContent || activeEx.solutionCode || "";
+    }
+    return "";
+  }, [activeEx, mediaInfo.isPython, mediaInfo.isText]);
+
+  useEffect(() => {
+    if (!activeEx || !isAllowed || !(mediaInfo.isPython || mediaInfo.isText) || inlineTextContent.trim().length > 0) {
+      return;
+    }
+    let cancelled = false;
+    setLoadingText(true);
+    setTextError("");
+
+    const loadUtf8Content = async () => {
+      try {
+        if (activeEx.id) {
+          const apiRes = await fetch(`/api/courses/code/${encodeURIComponent(String(activeEx.id))}`);
+          if (apiRes.ok) {
+            const payload = await apiRes.json();
+            const textFromApi = String(payload?.code || payload?.solutionCode || payload?.textContent || "");
+            if (textFromApi.length > 0) {
+              if (!cancelled) setFetchedText(textFromApi);
+              return;
+            }
+          }
+        }
+        if (fileUrl && (fileUrl.startsWith("/uploads/") || /^https?:\/\//i.test(fileUrl))) {
+          const directRes = await fetch(fileUrl);
+          if (directRes.ok) {
+            const buffer = await directRes.arrayBuffer();
+            const decoded = new TextDecoder("utf-8", { fatal: false }).decode(buffer);
+            if (!cancelled) setFetchedText(decoded);
+            return;
+          }
+        }
+        if (!cancelled && activeEx.description) {
+          setFetchedText(activeEx.description);
+        } else if (!cancelled) {
+          setTextError("Impossible de charger le contenu texte de ce document.");
+        }
+      } catch {
+        if (!cancelled) {
+          setTextError("Impossible de charger le contenu du fichier. Vérifiez votre connexion et réessayez.");
+        }
+      } finally {
+        if (!cancelled) setLoadingText(false);
+      }
+    };
+
+    loadUtf8Content();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeEx, isAllowed, mediaInfo.isPython, mediaInfo.isText, inlineTextContent, fileUrl]);
 
   useEffect(() => {
     if (!loading && activeEx && !isAllowed) {
@@ -197,7 +312,7 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
   const isTechnicalFilename = (str?: string | null): boolean => {
     if (!str) return true;
     const s = str.trim().toLowerCase();
-    if (/\.(jpg|jpeg|png|webp|gif|svg|pdf|txt|py|mp4|mov|doc|docx)$/i.test(s)) {
+    if (/\.(jpg|jpeg|png|webp|gif|svg|pdf|txt|py|mp4|webm|mov|doc|docx)$/i.test(s)) {
       return true;
     }
     if (["document", "document.txt", "exercice.py", "image", "file", "support", "document d'apprentissage"].includes(s)) {
@@ -206,26 +321,21 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
     return false;
   };
 
-  const fileName = activeEx?.filename || activeEx?.attachmentName || activeEx?.title || "document.txt";
   const hasCleanTitle = Boolean(activeEx?.title && !isTechnicalFilename(activeEx.title));
   const cleanTitle = hasCleanTitle
     ? activeEx!.title
     : (activeEx?.module && activeEx.module !== "Général" ? `Support : ${activeEx.module}` : "Support de Cours");
   const title = cleanTitle;
-  const moduleName = activeEx?.module || activeEx?.type || "Général";
-  const fileType = (activeEx?.fileType || "").toLowerCase();
-  const fileUrl = activeEx?.fileUrl || activeEx?.videoUrl || activeEx?.pdfUrl || (resourceId && (resourceId.startsWith("/uploads/") || resourceId.startsWith("http")) ? resourceId : "");
+  const moduleName = activeEx?.chapterTitle || activeEx?.module || activeEx?.type || "Général";
 
-  const nameExt = getFileExtension(fileName);
-  const urlExt = getFileExtension(fileUrl);
+  const isImage = mediaInfo.isImage;
+  const imageExt = mediaInfo.fileFormat || "PNG";
+  const isVideo = mediaInfo.isVideo;
+  const isPython = mediaInfo.isPython;
+  const youtubeId = isVideo ? extractYouTubeId(fileUrl) : null;
+  const youtubeEmbedUrl = youtubeId ? getYouTubeEmbedUrl(fileUrl) : null;
 
-  const isImage = ['png', 'jpg', 'jpeg', 'webp'].includes(nameExt) || ['png', 'jpg', 'jpeg', 'webp'].includes(urlExt) || ['png', 'jpg', 'jpeg', 'webp'].includes(fileType);
-  const imageExt = (['png', 'jpg', 'jpeg', 'webp'].find(e => e === nameExt || e === urlExt || e === fileType) || 'png').toUpperCase();
-
-  const isVideo = !isImage && (fileType === "video" || fileType === "mp4" || ['mp4', 'webm', 'mov'].includes(nameExt) || ['mp4', 'webm', 'mov'].includes(urlExt));
-  const isPython = !isImage && !isVideo && (fileType === "py" || nameExt === "py" || urlExt === "py");
-
-  const rawText = activeEx?.solutionCode || activeEx?.textContent || activeEx?.description || `Contenu du document en cours de chargement...`;
+  const rawText = inlineTextContent || fetchedText || activeEx?.description || "";
 
   const requiredAudiences = (activeEx?.allowedBadges && activeEx.allowedBadges.length > 0)
     ? activeEx.allowedBadges
@@ -275,7 +385,7 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
                 onClick={handleBack}
                 className="hover:text-emerald-600 transition-colors cursor-pointer"
               >
-                {isVideo ? "Démo & Extraits" : moduleName ? `Cours : ${moduleName}` : "Supports de Cours"}
+                {isVideo ? "Vidéos & Cours" : moduleName ? `Chapitre : ${moduleName}` : "Supports de Cours"}
               </button>
               <ChevronRight size={12} className="text-slate-400 shrink-0" />
               <span className="text-slate-800 font-bold truncate max-w-[180px] sm:max-w-[320px]">
@@ -294,13 +404,21 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
                   : "bg-blue-50 text-blue-700 border border-blue-200"
               }`}>
                 {isImage ? <ImageIcon size={11} /> : isVideo ? <Video size={11} /> : isPython ? <Code size={11} /> : <FileText size={11} />}
-                <span>{isImage ? `IMAGE (.${imageExt})` : isVideo ? "VIDÉO (.MP4)" : isPython ? "CODE PYTHON (.PY)" : "DOCUMENT (.TXT)"}</span>
+                <span>
+                  {isImage
+                    ? `IMAGE (.${imageExt})`
+                    : isVideo
+                    ? `VIDÉO (.${mediaInfo.fileFormat || "MP4"})`
+                    : isPython
+                    ? "CODE PYTHON (.PY)"
+                    : `DOCUMENT (.${mediaInfo.fileFormat || "TXT"})`}
+                </span>
               </span>
 
               {moduleName && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-600 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full truncate">
                   <BookOpen size={10} />
-                  <span>Module : {moduleName}</span>
+                  <span>Chapitre : {moduleName}</span>
                 </span>
               )}
 
@@ -318,10 +436,22 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
           </div>
         </div>
 
-        {/* Protected Read-Only Badge */}
-        <div className="flex items-center gap-2 text-amber-800 bg-amber-50 px-3.5 py-1.5 rounded-full border border-amber-200 text-xs font-semibold shrink-0">
-          <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0"/>
-          <span>Mode Lecture Seule Protégé</span>
+        {/* Protected Read-Only Badge + Optional Image Zoom */}
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          {isImage && fileUrl && !imgError && (
+            <button
+              type="button"
+              onClick={() => setImgZoomed((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              {imgZoomed ? <ZoomOut className="w-3.5 h-3.5" /> : <ZoomIn className="w-3.5 h-3.5" />}
+              <span>{imgZoomed ? "Ajuster à l'écran" : "Taille réelle (100%)"}</span>
+            </button>
+          )}
+          <div className="flex items-center gap-2 text-amber-800 bg-amber-50 px-3.5 py-1.5 rounded-full border border-amber-200 text-xs font-semibold">
+            <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0"/>
+            <span>Mode Lecture Seule Protégé</span>
+          </div>
         </div>
       </header>
 
@@ -412,44 +542,113 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
               </div>
             )}
 
-            {/* Document Body: Direct Image Tag, Video, Python, or Text */}
+            {/* Document Body: Native Uncropped Image, Direct HTML5 / YouTube Video, UTF-8 Python, or Text */}
             {isImage ? (
-              <div className="viewer-content w-full flex items-center justify-center p-4 sm:p-8 bg-slate-100/50 min-h-[50vh]">
-                {fileUrl ? (
+              <div className={`viewer-content w-full flex items-center justify-center p-4 sm:p-8 bg-slate-50/70 min-h-[50vh] ${imgZoomed ? "overflow-auto" : "overflow-hidden"}`}>
+                {fileUrl && !imgError ? (
                   <img
+                    key={`${fileUrl}-${imgRetryKey}`}
                     src={fileUrl}
-                    alt={hasCleanTitle ? activeEx?.title : "Document"}
-                    className="max-w-full max-h-[75vh] object-contain rounded-lg shadow-sm"
+                    alt={hasCleanTitle ? activeEx?.title : "Document pédagogique"}
+                    loading="eager"
+                    decoding="sync"
+                    onError={() => setImgError(true)}
+                    onLoad={() => setImgError(false)}
+                    className={
+                      imgZoomed
+                        ? "max-w-none w-auto h-auto rounded-lg shadow-sm"
+                        : "max-w-full max-h-[78vh] w-auto h-auto object-contain rounded-lg shadow-sm"
+                    }
                     referrerPolicy="no-referrer"
                   />
                 ) : (
-                  <div className="p-8 text-center text-slate-500">
-                    <ImageIcon className="w-12 h-12 text-slate-300 mx-auto mb-2" />
-                    <p className="font-bold text-sm">Image non disponible</p>
+                  <div className="p-8 text-center text-slate-500 space-y-3">
+                    <ImageIcon className="w-12 h-12 text-slate-300 mx-auto" />
+                    <p className="font-bold text-sm text-slate-700">
+                      {fileUrl ? "Erreur de chargement de l'image" : "Image non disponible"}
+                    </p>
+                    {fileUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setImgError(false);
+                          setImgRetryKey((k) => k + 1);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        <span>Réessayer</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
             ) : isVideo ? (
               <div className="w-full max-w-4xl mx-auto aspect-video bg-black rounded-2xl overflow-hidden shadow-lg border border-slate-800 flex items-center justify-center my-6">
-                <iframe
-                  src={getYouTubeEmbedUrl(fileUrl)}
-                  title={title}
-                  className="w-full aspect-video rounded-lg shadow-md border-0"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
-                />
+                {youtubeEmbedUrl ? (
+                  <iframe
+                    src={youtubeEmbedUrl}
+                    title={title}
+                    className="w-full h-full border-0"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                ) : fileUrl && !videoError ? (
+                  <video
+                    src={fileUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    controlsList="nodownload"
+                    onError={() => setVideoError(true)}
+                    className="w-full h-full object-contain bg-black"
+                  >
+                    Votre navigateur ne supporte pas la lecture vidéo intégrée.
+                  </video>
+                ) : (
+                  <div className="p-8 text-center text-slate-300 space-y-2">
+                    <Video className="w-12 h-12 text-slate-500 mx-auto" />
+                    <p className="text-sm font-bold">Source vidéo indisponible</p>
+                    {fileUrl && videoError && (
+                      <button
+                        type="button"
+                        onClick={() => setVideoError(false)}
+                        className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        <span>Réessayer</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             ) : isPython ? (
               <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm overflow-x-auto m-4">
-                <pre className="font-mono text-xs text-slate-800 leading-relaxed">
-                  <code>
-                    {rawText}
-                  </code>
-                </pre>
+                {loadingText ? (
+                  <ShimmerSkeleton variant="viewer" />
+                ) : textError && !rawText ? (
+                  <div className="flex items-center gap-2 text-rose-600 text-xs font-semibold py-4">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{textError}</span>
+                  </div>
+                ) : (
+                  <pre className="font-mono text-xs sm:text-[13px] text-slate-800 leading-relaxed whitespace-pre tab-size-4">
+                    <code>{rawText || "# Aucun code source disponible pour ce document."}</code>
+                  </pre>
+                )}
               </div>
             ) : (
               <article className="p-6 sm:p-10 font-sans bg-white text-slate-800 text-sm sm:text-base leading-relaxed whitespace-pre-wrap break-words border-b border-slate-100">
-                {rawText}
+                {loadingText ? (
+                  <ShimmerSkeleton variant="viewer" />
+                ) : textError && !rawText ? (
+                  <div className="flex items-center gap-2 text-rose-600 text-xs font-semibold py-4">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{textError}</span>
+                  </div>
+                ) : (
+                  rawText || "Contenu du document non disponible."
+                )}
               </article>
             )}
 
@@ -467,3 +666,4 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
 export const DocumentViewerPage = StudentViewer;
 export const DocumentViewer = StudentViewer;
 export default StudentViewer;
+
