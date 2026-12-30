@@ -57,15 +57,11 @@ export async function fetchStudentDocumentsFromDB(
     'x-user-plan': userBadge
   };
 
-  const [studentRes, adminRes] = await Promise.allSettled([
+  const [studentRes] = await Promise.allSettled([
     fetch('/api/student/documents', {
       cache: 'no-store',
       signal,
       headers
-    }).then((r) => (r.ok ? r.json() : [])),
-    fetch('/api/admin/documents', {
-      cache: 'no-store',
-      signal
     }).then((r) => (r.ok ? r.json() : []))
   ]);
 
@@ -78,16 +74,7 @@ export async function fetchStudentDocumentsFromDB(
         : []
       : [];
 
-  const adminDocs =
-    adminRes.status === 'fulfilled'
-      ? Array.isArray(adminRes.value?.documents)
-        ? adminRes.value.documents
-        : Array.isArray(adminRes.value)
-        ? adminRes.value
-        : []
-      : [];
-
-  const merged = mergeAndPersistDocuments([...adminDocs, ...studentDocs]);
+  const merged = mergeAndPersistDocuments([...studentDocs]);
   const deletedIds = getDeletedDocumentIds();
 
   return merged

@@ -1,5 +1,5 @@
 import React from "react";
-import { FileText, Sparkles, PlayCircle, Terminal, Image as ImageIcon } from "lucide-react";
+import { FileText, Sparkles, PlayCircle, Terminal, Image as ImageIcon, Lock } from "lucide-react";
 import { getActionButtonLabel } from "../lib/buttonUtils";
 import { resolveDocumentMediaInfo } from "../utils/documentAccess";
 import { PublicationDocument } from "../types";
@@ -45,7 +45,10 @@ export const DocumentCard: React.FC<DocumentCardProps> = (props) => {
   const { item, onOpen, className = "" } = props;
   if (!item) return null;
 
+  const isLocked = Boolean(item.isLocked || item.locked || item.accessDenied);
+
   const handleOpenDocument = () => {
+    if (isLocked) return;
     if (onOpen) onOpen(item);
   };
 
@@ -109,33 +112,52 @@ export const DocumentCard: React.FC<DocumentCardProps> = (props) => {
         </div>
 
         <div className="pt-3 border-t border-[#E5E7EB] flex items-center justify-between text-xs gap-2">
-          <div className="text-[#10B981] font-medium flex items-center gap-1 shrink-0">
-            <Sparkles size={12} />
-            <span>Disponible</span>
-          </div>
-          <button
-            onClick={handleOpenDocument}
-            className={`px-3.5 py-1.5 text-white font-bold text-xs rounded-lg flex items-center gap-1 transition-all cursor-pointer shrink-0 ${
-              buttonInfo.isVideo
-                ? "bg-emerald-600 hover:bg-emerald-700"
-                : buttonInfo.isPy
-                ? "bg-violet-600 hover:bg-violet-700"
-                : buttonInfo.isImage
-                ? "bg-purple-600 hover:bg-purple-700"
-                : "bg-emerald-600 hover:bg-emerald-700"
-            }`}
-          >
-            {buttonInfo.isVideo ? (
-              <PlayCircle className="w-3.5 h-3.5" />
-            ) : buttonInfo.isPy ? (
-              <Terminal className="w-3.5 h-3.5" />
-            ) : buttonInfo.isImage ? (
-              <ImageIcon className="w-3.5 h-3.5" />
-            ) : (
-              <FileText className="w-3.5 h-3.5" />
-            )}
-            <span>{buttonInfo.label}</span>
-          </button>
+          {isLocked ? (
+            <>
+              <div className="text-amber-600 font-bold flex items-center gap-1 shrink-0">
+                <Lock size={12} />
+                <span>Verrouillé</span>
+              </div>
+              <button
+                type="button"
+                disabled
+                className="px-3.5 py-1.5 bg-slate-200 text-slate-500 font-bold text-xs rounded-lg flex items-center gap-1 cursor-not-allowed shrink-0"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>{normalizeBadgeName(item.requiredBadge || (Array.isArray(item.allowedBadges) && item.allowedBadges[0]) || "ESSENTIEL")}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="text-[#10B981] font-medium flex items-center gap-1 shrink-0">
+                <Sparkles size={12} />
+                <span>Disponible</span>
+              </div>
+              <button
+                onClick={handleOpenDocument}
+                className={`px-3.5 py-1.5 text-white font-bold text-xs rounded-lg flex items-center gap-1 transition-all cursor-pointer shrink-0 ${
+                  buttonInfo.isVideo
+                    ? "bg-emerald-600 hover:bg-emerald-700"
+                    : buttonInfo.isPy
+                    ? "bg-violet-600 hover:bg-violet-700"
+                    : buttonInfo.isImage
+                    ? "bg-purple-600 hover:bg-purple-700"
+                    : "bg-emerald-600 hover:bg-emerald-700"
+                }`}
+              >
+                {buttonInfo.isVideo ? (
+                  <PlayCircle className="w-3.5 h-3.5" />
+                ) : buttonInfo.isPy ? (
+                  <Terminal className="w-3.5 h-3.5" />
+                ) : buttonInfo.isImage ? (
+                  <ImageIcon className="w-3.5 h-3.5" />
+                ) : (
+                  <FileText className="w-3.5 h-3.5" />
+                )}
+                <span>{buttonInfo.label}</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

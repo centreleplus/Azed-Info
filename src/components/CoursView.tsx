@@ -170,7 +170,7 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
     }
     setError(null);
     try {
-      const [coursesRes, adminDocsRes] = await Promise.allSettled([
+      const [coursesRes] = await Promise.allSettled([
         fetch("/api/courses", {
           cache: "no-store",
           signal: controller.signal,
@@ -183,8 +183,7 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
             "x-user-badge": userBadge,
             "x-user-plan": userBadge
           }
-        }).then((r) => (r.ok ? r.json() : [])),
-        fetch("/api/admin/documents", { cache: "no-store", signal: controller.signal }).then((r) => (r.ok ? r.json() : []))
+        }).then((r) => (r.ok ? r.json() : []))
       ]);
 
       const rawCourseData = coursesRes.status === "fulfilled" ? coursesRes.value : [];
@@ -194,14 +193,7 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
         ? rawCourseData.files
         : [];
 
-      const rawAdminData = adminDocsRes.status === "fulfilled" ? adminDocsRes.value : [];
-      const adminList = Array.isArray(rawAdminData?.documents)
-        ? rawAdminData.documents
-        : Array.isArray(rawAdminData)
-        ? rawAdminData
-        : [];
-
-      const mergedRaw = mergeAndPersistDocuments([...adminList, ...filesList]);
+      const mergedRaw = mergeAndPersistDocuments([...filesList]);
       const deletedIds = getDeletedDocumentIds();
       const finalCourses: CourseItem[] = mergedRaw
         .filter((item: any) => item && item.id && !deletedIds.has(String(item.id)))
@@ -946,7 +938,7 @@ export default function CoursView({ isPremiumUser, userGrade, userSection, userR
                   <Lock size={20} />
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold text-[#E11D48] uppercase tracking-wider block">Option Freemium Active 🖥️</span>
+                  <span className="text-[10px] font-bold text-[#E11D48] uppercase tracking-wider block">FREEMIUM</span>
                   <h3 className="text-[#0F1E36] font-extrabold text-sm tracking-tight mt-0.5">Débloquer : {targetCourseTitle || "Contenu Premium"}</h3>
                 </div>
               </div>

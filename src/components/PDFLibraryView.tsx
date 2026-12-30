@@ -115,7 +115,7 @@ export default function PDFLibraryView({ isPremiumUser, onGoToShop }: PDFLibrary
               url: d.fileUrl || d.videoUrl || (d.attachmentName ? `/uploads/${d.attachmentName}` : ''),
               topic: d.module || d.category || 'Général',
               size: d.size || '1.2 MB',
-              badge: d.isPremium ? 'Premium' : 'Disponible'
+              badge: (Array.isArray(d.allowedBadges) && d.allowedBadges[0]) || (d.isPremium ? 'ESSENTIEL' : 'FREEMIUM')
             }));
           setPreloadedPDFs(pdfs);
         }

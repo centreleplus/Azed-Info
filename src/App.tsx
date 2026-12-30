@@ -875,14 +875,25 @@ export default function App() {
       fetchNotifications();
     } else if (msg.type === "EVENT_CREATED" || msg.type === "TODO_CREATED" || msg.type === "EVENT_UPDATED" || msg.type === "EVENT_DELETED") {
       fetchNotifications();
-    } else if (msg.type === "USER_PASSWORD_UPDATED" || msg.type === "USER_UPDATED" || msg.type === "ACCOUNT_UPDATED" || msg.type === "REFRESH_USERS") {
-      const updatedUser = msg.user || msg.studentData || msg.payload;
+    } else if (msg.type === "USER_BADGE_UPDATED" || msg.type === "ENTITLEMENT_SYNC" || msg.type === "USER_PASSWORD_UPDATED" || msg.type === "USER_UPDATED" || msg.type === "ACCOUNT_UPDATED" || msg.type === "REFRESH_USERS") {
+      const updatedUser = msg.user || msg.studentData || msg.payload?.user || msg.payload;
       if (updatedUser && currentUser) {
-        const uId = updatedUser.id || updatedUser.userId;
-        const uEmail = updatedUser.email;
+        const uId = updatedUser.id || updatedUser.userId || msg.studentId || msg.userId;
+        const uEmail = updatedUser.email || msg.email;
         if ((uId && uId === currentUser.id) || (uEmail && currentUser.email && uEmail.toLowerCase() === currentUser.email.toLowerCase())) {
           const localSessId = getLocalDeviceSessionToken(currentUser);
-          setCurrentUser(prev => prev ? { ...prev, ...updatedUser, activeSessionId: localSessId || prev.activeSessionId } : null);
+          setCurrentUser(prev => {
+            if (!prev) return null;
+            return {
+              ...prev,
+              ...updatedUser,
+              quizHistory: updatedUser.quizHistory ?? (prev as any).quizHistory,
+              quizProgress: updatedUser.quizProgress ?? (prev as any).quizProgress,
+              purchaseHistory: updatedUser.purchaseHistory ?? (prev as any).purchaseHistory,
+              purchases: updatedUser.purchases ?? (prev as any).purchases,
+              activeSessionId: localSessId || prev.activeSessionId
+            };
+          });
           try {
             const stored = localStorage.getItem("current_user");
             if (stored) {
@@ -2786,7 +2797,7 @@ export default function App() {
                         })()
                       ) : (
                         <UnifiedBadge 
-                          category={getHighestPack((currentUser as any).activePackages || [currentUser.status, (currentUser as any).userCategory, (currentUser as any).subscriptionType, currentUser.tierCategory, currentUser.tier, currentUser.badgeLabel, isPremiumUser ? "Live +" : "Freemium"])} 
+                          category={getHighestPack((currentUser as any).activePackages || [currentUser.activeBadge, currentUser.badge, (currentUser as any).userCategory, (currentUser as any).subscriptionType, currentUser.tierCategory, currentUser.tier, currentUser.badgeLabel, "FREEMIUM"])} 
                           size="sm" 
                         />
                       )}

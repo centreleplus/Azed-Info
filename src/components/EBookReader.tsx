@@ -333,7 +333,7 @@ export default function EBookReader({ ebooks, isPremiumUser, searchQuery = "", u
                   <Lock size={20} />
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold text-[#E11D48] uppercase tracking-wider block">Option Freemium Active 🖥️</span>
+                  <span className="text-[10px] font-bold text-[#E11D48] uppercase tracking-wider block">FREEMIUM</span>
                   <h3 className="text-[#0F1E36] font-extrabold text-sm tracking-tight mt-0.5">Accéder aux Manuels Interactifs Premium</h3>
                 </div>
               </div>

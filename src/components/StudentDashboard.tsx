@@ -257,7 +257,7 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
     const userSection = effectiveUser?.section || (effectiveUser as any)?.stream || '';
 
     try {
-      const [studentRes, allDocsRes, coursesRes] = await Promise.allSettled([
+      const [studentRes, coursesRes] = await Promise.allSettled([
         fetch(`/api/student/documents`, {
           credentials: 'include',
           headers: {
@@ -269,8 +269,8 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
             'x-user-section': userSection
           }
         }).then((r) => (r.ok ? r.json() : [])),
-        fetch(`/api/admin/documents`).then((r) => (r.ok ? r.json() : [])),
         fetch(`/api/courses`, {
+          credentials: 'include',
           headers: {
             'x-user-id': effectiveUser?.id || (effectiveUser as any)?._id || '',
             'x-user-role': effectiveUser?.role || 'student',
@@ -290,15 +290,6 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
             : []
           : [];
 
-      const apiAllDocs =
-        allDocsRes.status === 'fulfilled'
-          ? Array.isArray(allDocsRes.value?.documents)
-            ? allDocsRes.value.documents
-            : Array.isArray(allDocsRes.value)
-            ? allDocsRes.value
-            : []
-          : [];
-
       const apiCoursesDocs =
         coursesRes.status === 'fulfilled'
           ? Array.isArray(coursesRes.value?.files)
@@ -311,7 +302,6 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
       const globalDocs = getGlobalDocuments();
       const combinedDocs = mergeAndPersistDocuments([
         ...globalDocs,
-        ...apiAllDocs,
         ...apiCoursesDocs,
         ...apiStudentDocs
       ]);
@@ -389,6 +379,8 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
       msg.type === "COURSES_UPDATED" ||
       msg.type === "COURSE_CREATED" ||
       msg.type === "COURSE_DELETED" ||
+      msg.type === "USER_BADGE_UPDATED" ||
+      msg.type === "ENTITLEMENT_SYNC" ||
       msg.type === "ACCOUNT_UPDATED" ||
       msg.type === "USER_UPDATED"
     ) {
