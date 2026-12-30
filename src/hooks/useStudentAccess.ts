@@ -13,8 +13,6 @@ export const useStudentAccess = (initialUser: any) => {
   useRealtimeSync((msg) => {
     if (
       msg.type === 'PROFILE_UPDATED_BY_ADMIN' ||
-      msg.type === 'USER_BADGE_UPDATED' ||
-      msg.type === 'ENTITLEMENT_SYNC' ||
       msg.type === 'ACCOUNT_UPDATED' ||
       msg.type === 'USER_UPDATED'
     ) {

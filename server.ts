@@ -14,14 +14,6 @@ import { migrateQuizBadges, normalizeQuizBadge } from "./src/scripts/migrateQuiz
 import { autoGlobalMigration } from "./src/scripts/autoGlobalMigration";
 import { normalizeDocumentsDatabase, normalizeDocumentRecord } from "./src/scripts/normalizeDocumentsDb";
 import { normalizeBadgeName, isUserAuthorized, BADGE_HIERARCHY, checkAccessPermission, normalizeBadge, resolveBadge } from "./src/config/badges";
-import {
-  CANONICAL_BADGES,
-  hasBadgeAccess,
-  normalizeStrictBadgeDetailed,
-  normalizeBadgeList,
-  extractCanonicalDocBadges,
-  redactLockedDocument,
-} from "./src/utils/badgePolicy";
 import { INITIAL_OFFERS } from "./src/types/offers";
 import {
   isEligibleForRE,
@@ -838,11 +830,22 @@ function canStudentAccessContent(
     (userGrade === "1ère" && docGrades.includes("1ère"));
   if (!matchStream) return false;
 
-  // 3. Validation STRICTE (exact match) du Badge canonique
+  // 3. Validation hiérarchique du Badge (0..4)
   const rawBadge = studentProfile?.activeBadge || studentProfile?.category || studentProfile?.badge || studentProfile?.subscriptionPackage || studentProfile?.tier || "FREEMIUM";
   const studentBadge = normalizeBadge(String(rawBadge));
-  const docBadges = extractCanonicalDocBadges(target);
-  return hasBadgeAccess(studentBadge, docBadges);
+  const studentRank = USER_RANK[studentBadge] ?? 0;
+
+  const userCats = (
+    Array.isArray(target.userCategories) && target.userCategories.length > 0 ? target.userCategories :
+    Array.isArray(target.allowedTiers) && target.allowedTiers.length > 0 ? target.allowedTiers :
+    (target.requiredBadge ? [target.requiredBadge] : [])
+  ).map((b: any) => normalizeBadge(String(b)));
+
+  if (userCats.length === 0 || userCats.includes('FREEMIUM')) {
+    return true;
+  }
+  const minDocRank = Math.min(...userCats.map((b: string) => USER_RANK[b] ?? 0));
+  return studentRank >= minDocRank;
 }
 
 function getDocumentCanonicalCategory(doc: any): "CORRECTION" | "DEVOIR" | "HYBRID" | "QUIZ" | "COURSE" {
@@ -914,41 +917,13 @@ function resolveStudentContextFromRequest(req: any, dbInstance: any) {
 
   const isStaff = role === "admin" || role === "agent";
 
-  // Extract optional HttpOnly session cookie (used by <img>, <video>, <iframe>, downloads)
-  const cookieHeader = String(req.headers["cookie"] || "");
-  let cookieUserId = "";
-  let cookieSessionId = "";
-  if (cookieHeader) {
-    const match = cookieHeader.match(/(?:^|;\s*)zed_session=([^;]+)/);
-    if (match && match[1]) {
-      try {
-        const decoded = decodeURIComponent(match[1]);
-        const sep = decoded.indexOf(":");
-        if (sep > 0) {
-          cookieUserId = decoded.slice(0, sep).trim();
-          cookieSessionId = decoded.slice(sep + 1).trim();
-        }
-      } catch {}
-    }
-  }
-
-  let cookieVerifiedUser: any = null;
-  if (cookieUserId && cookieSessionId && Array.isArray(dbInstance?.users)) {
-    const candidate = dbInstance.users.find((u: any) => u && u.id === cookieUserId);
-    if (candidate && candidate.activeSessionId === cookieSessionId && candidate.status !== "disabled") {
-      cookieVerifiedUser = candidate;
-    }
-  }
-
-  const effectiveUser = dbUser || cookieVerifiedUser || (req as any).user || (req as any).session?.user || null;
-
   const dbRawBadge =
-    effectiveUser?.activeBadge ||
-    effectiveUser?.badge ||
-    effectiveUser?.statusBadge ||
-    effectiveUser?.userCategory ||
-    (Array.isArray(effectiveUser?.activePackages) && effectiveUser.activePackages[0]) ||
-    (Array.isArray(effectiveUser?.packs) && effectiveUser.packs[0]) ||
+    user?.activeBadge ||
+    user?.badge ||
+    user?.statusBadge ||
+    user?.userCategory ||
+    (Array.isArray(user?.activePackages) && user.activePackages[0]) ||
+    (Array.isArray(user?.packs) && user.packs[0]) ||
     "";
 
   const headerRawBadge =
@@ -961,14 +936,12 @@ function resolveStudentContextFromRequest(req: any, dbInstance: any) {
     req.query.badge ||
     "";
 
-  // SECURITY: When a real DB user is resolved, the DB badge is strictly authoritative.
-  // Never allow client-supplied headers to elevate privileges above the DB badge.
-  const dbRes = dbRawBadge ? normalizeStrictBadgeDetailed(String(dbRawBadge)) : null;
-  const headerRes = headerRawBadge ? normalizeStrictBadgeDetailed(String(headerRawBadge)) : null;
-  const studentBadge = effectiveUser
-    ? (dbRes && dbRes.valid && dbRes.badge ? dbRes.badge : "FREEMIUM")
-    : (headerRes && headerRes.valid && headerRes.badge ? headerRes.badge : "FREEMIUM");
-  const studentRank = USER_RANK[studentBadge] ?? 0;
+  const dbBadge = dbRawBadge ? normalizeBadge(String(dbRawBadge)) : "FREEMIUM";
+  const headerBadge = headerRawBadge ? normalizeBadge(String(headerRawBadge)) : "FREEMIUM";
+  const dbRank = USER_RANK[dbBadge] ?? 0;
+  const headerRank = USER_RANK[headerBadge] ?? 0;
+  const studentRank = Math.max(dbRank, headerRank);
+  const studentBadge = RANK_TO_CANONICAL_BADGE[studentRank] || headerBadge || dbBadge || "FREEMIUM";
 
   const headerGrade = String(req.headers["x-user-grade"] || req.query.grade || req.query.level || "").trim();
   const dbGrade = String(user?.grade || user?.level || user?.gradeLevel || "").trim();
@@ -982,15 +955,10 @@ function resolveStudentContextFromRequest(req: any, dbInstance: any) {
     ? headerSection
     : ((dbSection && dbSection !== "Tous" && dbSection !== "Toutes les filières" && dbSection !== "Toutes les sections" && dbSection !== "ALL") ? dbSection : (headerSection || dbSection));
 
-  const resolvedRole = effectiveUser?.role
-    ? String(effectiveUser.role).toLowerCase().trim()
-    : role;
-  const resolvedIsStaff = resolvedRole === "admin" || resolvedRole === "agent";
-
   return {
-    user: effectiveUser,
-    role: resolvedRole,
-    isStaff: resolvedIsStaff,
+    user,
+    role,
+    isStaff,
     studentBadge,
     studentRank,
     studentGrade,
@@ -1125,16 +1093,11 @@ function doesDocumentMatchStudentCriteria(
     trimester?: string;
     explicitLevelFilter?: string;
     explicitSectionFilter?: string;
-    skipBadgeCheck?: boolean;
   }
 ): boolean {
   if (!doc) return false;
   if (doc.deleted === true || doc.isPublished === false) return false;
   if (!ctx.isStaff && doc.isInternalAdminOnly) return false;
-  if (!ctx.isStaff && !options?.skipBadgeCheck) {
-    const docBadges = extractCanonicalDocBadges(doc);
-    if (!hasBadgeAccess(ctx.studentBadge, docBadges)) return false;
-  }
 
   const norm = (v: any): string =>
     String(v ?? "")
@@ -2629,7 +2592,13 @@ export const BADGE_MAP_STYLES: Record<string, { label: string; style: { bg: stri
   "INTEGRAL": {
     label: "INTEGRAL",
     style: { bg: "bg-purple-100", text: "text-purple-900", border: "border-purple-300" }
-  }
+  },
+  // Legacy alias fallbacks
+  "Freemium": { label: "FREEMIUM", style: { bg: "bg-slate-100", text: "text-slate-800", border: "border-slate-300" } },
+  "Essentiel": { label: "ESSENTIEL", style: { bg: "bg-blue-100", text: "text-blue-900", border: "border-blue-300" } },
+  "Live +": { label: "LIVE+", style: { bg: "bg-emerald-100", text: "text-emerald-900", border: "border-emerald-300" } },
+  "Révision +": { label: "REVISION+", style: { bg: "bg-indigo-100", text: "text-indigo-900", border: "border-indigo-300" } },
+  "Intégrale": { label: "INTEGRAL", style: { bg: "bg-purple-100", text: "text-purple-900", border: "border-purple-300" } }
 };
 
 // Analyseur robuste des abonnements pour VPS Backend
@@ -2788,59 +2757,6 @@ async function startServer() {
     ".csv": "text/csv; charset=utf-8",
     ".json": "application/json; charset=utf-8",
   };
-  // Strict file-lock & entitlement guard for document files under /uploads/*
-  app.use("/uploads", (req, res, next) => {
-    try {
-      const relReq = decodeURIComponent((req.path || "").replace(/^\/+/, ""));
-      const resolvedPath = path.resolve(UPLOADS_DIR, relReq);
-      if (resolvedPath !== UPLOADS_DIR && !resolvedPath.startsWith(UPLOADS_DIR + path.sep)) {
-        return res.status(403).json({ error: "Accès refusé : chemin invalide." });
-      }
-      const reqUrlNorm = `/uploads/${relReq}`;
-      const baseName = path.basename(resolvedPath);
-      const liveDb = loadDb();
-      const ownerDoc = (liveDb.courses || []).find((c: any) => {
-        if (!c || c.deleted) return false;
-        const urls = [c.fileUrl, c.file_url, c.videoUrl, c.supportUrl, c.storageKey].filter(Boolean).map(String);
-        return urls.some((u) => {
-          const clean = u.split("?")[0].split("#")[0].trim();
-          return clean === reqUrlNorm || clean === baseName || clean.endsWith(`/uploads/${baseName}`);
-        });
-      });
-
-      if (!ownerDoc) {
-        // Non-document static asset (e.g. branding/avatar)
-        return next();
-      }
-
-      const ctx = resolveStudentContextFromRequest(req, liveDb);
-      if (ctx.role === "admin") {
-        return next();
-      }
-
-      if (!ctx.user) {
-        return res.status(403).json({
-          error: "Accès verrouillé : authentification requise pour accéder à cette ressource.",
-          locked: true,
-          requiredBadges: extractCanonicalDocBadges(ownerDoc),
-        });
-      }
-
-      const allowedBadges = extractCanonicalDocBadges(ownerDoc);
-      if (!hasBadgeAccess(ctx.studentBadge, allowedBadges)) {
-        return res.status(403).json({
-          error: "Accès refusé : votre badge ne permet pas d'ouvrir ce fichier.",
-          locked: true,
-          userBadge: ctx.studentBadge,
-          requiredBadges: allowedBadges,
-        });
-      }
-
-      return next();
-    } catch {
-      return res.status(403).json({ error: "Accès refusé." });
-    }
-  });
   app.use(
     "/uploads",
     express.static(UPLOADS_DIR, {
@@ -3070,14 +2986,13 @@ async function startServer() {
       msg: "Votre session a été ouverte sur un autre appareil."
     });
 
-    const rawBadge = (user as any).activeBadge || user.badge || (user as any).statusBadge || user.userCategory || (user.activePackages && user.activePackages[0]) || (user.packs && user.packs[0]) || 'FREEMIUM';
-    const resolvedBadge = normalizeBadge(String(rawBadge));
-
-    // Set HttpOnly session cookie so authenticated <img>, <video>, <iframe>, and downloads pass /uploads guard
-    res.setHeader(
-      "Set-Cookie",
-      `zed_session=${encodeURIComponent(`${user.id}:${newSessionId}`)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7 * 24 * 3600}`
-    );
+    const ALLOWED_BADGES = ['Freemium', 'Essentiel', 'Live +', 'Révision +', 'Intégrale'];
+    const rawBadge = (user as any).activeBadge || user.badge || (user as any).statusBadge || user.userCategory || (user.activePackages && user.activePackages[0]) || (user.packs && user.packs[0]) || 'Freemium';
+    const resolvedBadge = ALLOWED_BADGES.find(b => b.toLowerCase() === String(rawBadge).toLowerCase()) ||
+      (String(rawBadge).toUpperCase().includes('ESSENTIEL') ? 'Essentiel' :
+       String(rawBadge).toUpperCase().includes('LIVE') ? 'Live +' :
+       String(rawBadge).toUpperCase().includes('REVIS') ? 'Révision +' :
+       String(rawBadge).toUpperCase().includes('INTEGRAL') ? 'Intégrale' : 'Freemium');
 
     res.json({
       token: `jwt_simulated_${user.id}_${newSessionId}`,
@@ -3090,8 +3005,6 @@ async function startServer() {
         userCategory: resolvedBadge,
         offer: resolvedBadge,
         subscriptionTier: resolvedBadge,
-        badgeLabel: resolvedBadge,
-        tierBadge: resolvedBadge,
         activePackages: [resolvedBadge],
         packs: [resolvedBadge],
         activeSessionId: newSessionId,
@@ -3905,7 +3818,7 @@ async function startServer() {
       section: u.section || "Sciences de l'Informatique",
       userCategory: u.userCategory || (u.accountType === "freemium" ? "Freemium" : "Premium"),
       subscriptionType: u.subscriptionType || u.userCategory || (u.accountType === "freemium" ? "Freemium" : "Premium"),
-      badgeStyle: u.badgeStyle || (BADGE_MAP_STYLES[normalizeBadge(u.userCategory || u.badge)] ? BADGE_MAP_STYLES[normalizeBadge(u.userCategory || u.badge)].style : BADGE_MAP_STYLES["FREEMIUM"].style),
+      badgeStyle: u.badgeStyle || (BADGE_MAP_STYLES[u.userCategory as CategoryKey] ? BADGE_MAP_STYLES[u.userCategory as CategoryKey].style : BADGE_MAP_STYLES["Freemium"].style),
       status: u.status,
       avatarUrl: u.avatarUrl,
       createdAt: u.createdAt,
@@ -3917,13 +3830,13 @@ async function startServer() {
       verified: u.verified !== undefined ? u.verified : (u.status === "active"),
       password: u.password || "student123",
       accountType: u.accountType || "freemium",
-      tier: u.tier || (u.accountType === "freemium" ? "FREEMIUM" : "ESSENTIEL"),
-      tierCategory: u.tierCategory || (u.accountType === "freemium" ? "FREEMIUM" : "ESSENTIEL"),
-      tierBadge: (u.userCategory && BADGE_MAP_STYLES[normalizeBadge(u.userCategory || u.badge)]?.label) || u.badgeLabel || "FREEMIUM",
-      badgeLabel: (u.userCategory && BADGE_MAP_STYLES[normalizeBadge(u.userCategory || u.badge)]?.label) || u.badgeLabel || "FREEMIUM",
-      badgeType: u.badgeType || u.badge_type || (u.accountType === "freemium" ? "Option Freemium" : "Zap (Essentiel)"),
-      badge_label: u.badge_label || u.badgeLabel || (u.accountType === "freemium" ? "FREEMIUM" : "ESSENTIEL"),
-      badge_type: u.badge_type || u.badgeType || (u.accountType === "freemium" ? "Option Freemium" : "Zap (Essentiel)"),
+      tier: u.tier || (u.accountType === "freemium" ? "FREEMIUM" : "PREMIUM"),
+      tierCategory: u.tierCategory || (u.accountType === "freemium" ? "FREEMIUM" : "PREMIUM"),
+      tierBadge: (u.userCategory && BADGE_MAP_STYLES[u.userCategory as CategoryKey]?.label) || u.badgeLabel || "FREEMIUM",
+      badgeLabel: (u.userCategory && BADGE_MAP_STYLES[u.userCategory as CategoryKey]?.label) || u.badgeLabel || "FREEMIUM",
+      badgeType: u.badgeType || u.badge_type || (u.accountType === "freemium" ? "Option Freemium" : "Zap (Premium)"),
+      badge_label: u.badge_label || u.badgeLabel || (u.accountType === "freemium" ? "Option Gratuit" : "Premium"),
+      badge_type: u.badge_type || u.badgeType || (u.accountType === "freemium" ? "Option Freemium" : "Zap (Premium)"),
       packId: u.packId || u.pack_id || "",
       pack_id: u.pack_id || u.packId || "",
       finalPrice: u.finalPrice !== undefined ? u.finalPrice : (u.accountType === "freemium" ? 0 : 120),
@@ -4931,25 +4844,13 @@ async function startServer() {
       user.expirationWarningSent = false;
     }
 
-    const previousBadge = normalizeBadge((user as any).activeBadge || user.badge || user.userCategory || "FREEMIUM");
     saveDb(db);
-    const currentBadge = normalizeBadge((user as any).activeBadge || user.badge || user.userCategory || "FREEMIUM");
-    const syncPayload = {
-      userId: user.id,
-      studentId: user.id,
-      email: user.email,
-      badge: currentBadge,
-      activeBadge: currentBadge,
-      newBadge: currentBadge,
-      previousBadge,
-      updatedAt: new Date().toISOString(),
-      message: `Vos accès et forfaits ont été mis à jour : ${currentBadge}`,
+    broadcastRealtime("ACCOUNT_UPDATED", {
+      message: "Vos accès et forfaits ont été mis à jour par l'administration.",
       studentData: user,
+      studentId: user.id,
       user
-    };
-    broadcastRealtime("USER_BADGE_UPDATED", syncPayload);
-    broadcastRealtime("ENTITLEMENT_SYNC", syncPayload);
-    broadcastRealtime("ACCOUNT_UPDATED", syncPayload);
+    });
     broadcastRealtime("ADMIN_STUDENT_LIST_UPDATED", user);
     broadcastRealtime("USER_UPDATED", user);
     res.json({ success: true, message: "Données de l'utilisateur ajustées.", msg: "Données de l'utilisateur ajustées.", user, data: user });
@@ -4964,14 +4865,7 @@ async function startServer() {
         return res.status(400).json({ success: false, message: "Badge/Formule requise" });
       }
 
-      const strictCheck = normalizeStrictBadgeDetailed(newBadgeInput);
-      if (!strictCheck.valid || !strictCheck.badge) {
-        return res.status(400).json({
-          success: false,
-          message: `Badge invalide. Valeurs autorisées uniquement : ${CANONICAL_BADGES.join(", ")}`
-        });
-      }
-      const newBadge = strictCheck.badge;
+      const newBadge = normalizeBadge(newBadgeInput);
       db = loadDb();
       const user = db.users.find(u => u.id === studentId || (u as any)._id === studentId || u.email?.toLowerCase() === studentId.toLowerCase());
 
@@ -4979,13 +4873,10 @@ async function startServer() {
         return res.status(404).json({ success: false, message: "Élève introuvable" });
       }
 
-      const previousBadge = normalizeBadge((user as any).activeBadge || user.badge || user.userCategory || "FREEMIUM");
       (user as any).activeBadge = newBadge;
       user.badge = newBadge as any;
       (user as any).statusBadge = newBadge;
-      if (user.status !== "disabled" && user.status !== "pending") {
-        user.status = "active";
-      }
+      user.status = newBadge as any;
       (user as any).offer = newBadge;
       user.userCategory = newBadge;
       user.activePackages = [newBadge];
@@ -4993,36 +4884,25 @@ async function startServer() {
       (user as any).accessState = `${newBadge} ACTIF`;
       (user as any).accessStatus = `${newBadge} ACTIF`;
       (user as any).subscriptionTier = newBadge;
-      (user as any).subscriptionType = newBadge;
       user.accountType = newBadge === "FREEMIUM" ? "freemium" : "premium";
 
       const b = BADGE_MAP_STYLES[newBadge] || BADGE_MAP_STYLES["FREEMIUM"];
       user.badgeLabel = newBadge;
-      (user as any).badge_label = newBadge;
       user.badgeStyle = b.style;
       user.tierBadge = newBadge;
-      user.tierCategory = newBadge;
-      user.tier = newBadge;
       (user as any).updatedAt = new Date().toISOString();
 
       saveDb(db);
 
-      const syncPayload = {
-        userId: user.id,
+      broadcastRealtime("ACCOUNT_UPDATED", {
+        message: `Votre Formule & Badge ont été mis à jour par l'administration : ${newBadge}`,
+        studentData: user,
         studentId: user.id,
-        email: user.email,
-        previousBadge,
         newBadge,
         activeBadge: newBadge,
         badge: newBadge,
-        updatedAt: (user as any).updatedAt,
-        message: `Votre Formule & Badge ont été mis à jour : ${newBadge}`,
-        studentData: user,
         user
-      };
-      broadcastRealtime("USER_BADGE_UPDATED", syncPayload);
-      broadcastRealtime("ENTITLEMENT_SYNC", syncPayload);
-      broadcastRealtime("ACCOUNT_UPDATED", syncPayload);
+      });
       broadcastRealtime("ADMIN_STUDENT_LIST_UPDATED", user);
       broadcastRealtime("USER_UPDATED", user);
 
@@ -5068,9 +4948,7 @@ async function startServer() {
         }, 'FREEMIUM');
 
         user.userCategory = highest as any;
-        if (user.status !== "disabled" && user.status !== "pending") {
-          user.status = "active";
-        }
+        user.status = highest as any;
         (user as any).activeBadge = highest;
         (user as any).badge = highest;
         (user as any).statusBadge = highest;
@@ -5161,22 +5039,11 @@ async function startServer() {
       saveDb(db);
 
       // 📡 Notification Temps Réel via WebSockets au tableau de bord élève
-      const currentBadge = normalizeBadge((user as any).activeBadge || user.badge || user.userCategory || "FREEMIUM");
-      const syncPayload = {
-        userId: user.id,
-        studentId: user.id,
-        email: user.email,
-        badge: currentBadge,
-        activeBadge: currentBadge,
-        newBadge: currentBadge,
-        updatedAt: (user as any).updatedAt,
+      broadcastRealtime("ACCOUNT_UPDATED", {
         message: "Vos accès et forfaits ont été mis à jour par l'administration.",
         studentData: user,
-        user
-      };
-      broadcastRealtime("USER_BADGE_UPDATED", syncPayload);
-      broadcastRealtime("ENTITLEMENT_SYNC", syncPayload);
-      broadcastRealtime("ACCOUNT_UPDATED", syncPayload);
+        studentId: user.id
+      });
       broadcastRealtime("ADMIN_STUDENT_LIST_UPDATED", user);
       broadcastRealtime("USER_UPDATED", user);
 
@@ -8758,7 +8625,17 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
     const minRank = USER_RANK[minBadge] ?? 0;
     const isPrem = typeof doc.isPremium === "boolean" ? doc.isPremium : minRank > 0;
 
-    const explicitAllowed = extractCanonicalDocBadges(doc);
+    const rawAllowedList = (Array.isArray(doc.allowedBadges) && doc.allowedBadges.length > 0)
+      ? doc.allowedBadges
+      : (Array.isArray(doc.allowedTiers) && doc.allowedTiers.length > 0)
+      ? doc.allowedTiers
+      : (Array.isArray(doc.targetTiers) && doc.targetTiers.length > 0)
+      ? doc.targetTiers
+      : (Array.isArray(doc.target?.userCategories) && doc.target.userCategories.length > 0)
+      ? doc.target.userCategories
+      : RANK_TO_CANONICAL_BADGE.slice(minRank);
+
+    const explicitAllowed = Array.from(new Set<string>(rawAllowedList.map((b: any) => normalizeBadge(String(b)))));
 
     const normalizedGrades: string[] = Array.from(new Set<string>(rawGrades.map((g: string) => normalizeCanonicalGrade(g))));
     const normalizedStreams: string[] = Array.from(new Set<string>(rawStreams.map((s: string) => normalizeCanonicalStream(s, rawGrades.join(" ")))));
@@ -8950,21 +8827,6 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
       }
     }
 
-    // SECURITY: Enforce strict exact-match badge entitlement on DB course PDF/media downloads
-    const pdfCtx = resolveStudentContextFromRequest(req, db);
-    const isRealDbCourse = (db.courses || []).some(c => String(c.id) === String(req.params.id) || String((c as any)._id) === String(req.params.id));
-    if (isRealDbCourse && pdfCtx.role !== "admin") {
-      const allowedBadges = extractCanonicalDocBadges(course);
-      if (!pdfCtx.user || !hasBadgeAccess(pdfCtx.studentBadge, allowedBadges)) {
-        return res.status(403).json({
-          error: "Accès refusé : votre badge ne permet pas d'ouvrir ce document.",
-          locked: true,
-          userBadge: pdfCtx.user ? pdfCtx.studentBadge : null,
-          requiredBadges: allowedBadges
-        });
-      }
-    }
-
     const filename = course.attachmentName || course.fileName || "Support_Cours.pdf";
     const resolvedFileUrl = (
       (typeof course.fileUrl === "string" && course.fileUrl.startsWith("/uploads/") ? course.fileUrl : "") ||
@@ -9129,9 +8991,10 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
 
       const allQuizzes = db.interactiveQuizzes || [];
       const processedQuizzes = allQuizzes.map(quiz => {
-        const normalizedAllowed = extractCanonicalDocBadges(quiz);
-        const minBadge = normalizedAllowed[0] || "FREEMIUM";
-        const isAccessible = ctx.isStaff || hasBadgeAccess(ctx.studentBadge, normalizedAllowed);
+        const minBadge = resolveCanonicalMinBadge(quiz);
+        const minQuizRank = USER_RANK[minBadge] ?? 0;
+        const normalizedAllowed = Array.from(new Set(RANK_TO_CANONICAL_BADGE.slice(minQuizRank)));
+        const isAccessible = ctx.isStaff || ctx.studentRank >= minQuizRank;
 
         const qRawGrades = (quiz as any).target?.gradeLevels && Array.isArray((quiz as any).target.gradeLevels) && (quiz as any).target.gradeLevels.length > 0
           ? (quiz as any).target.gradeLevels
@@ -9151,7 +9014,6 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
 
         return {
           ...quiz,
-          ...(isAccessible ? {} : { questions: [], isLocked: true, locked: true }),
           grade: canonicalGrade,
           stream: canonicalStream,
           section: canonicalStream,
@@ -9161,9 +9023,7 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
           trimestre: (quiz as any).trimestre || canonicalTrimester,
           category: "Quiz Interactifs",
           isAccessible,
-          allowedBadges: normalizedAllowed,
-          allowedTiers: normalizedAllowed,
-          targetTiers: normalizedAllowed
+          allowedBadges: normalizedAllowed
         };
       });
 
@@ -9171,8 +9031,7 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         const filtered = processedQuizzes.filter(quiz =>
           doesDocumentMatchStudentCriteria(quiz, ctx, {
             requiredCategory: "Quiz Interactifs",
-            trimester: trimesterParam || undefined,
-            skipBadgeCheck: true
+            trimester: trimesterParam || undefined
           })
         );
         return res.json(filtered);
@@ -9426,13 +9285,6 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
   app.get(["/api/documents/admin", "/api/admin/documents", "/api/admin/gestion-docs"], (req, res) => {
     try {
       db = loadDb();
-      const ctx = resolveStudentContextFromRequest(req, db);
-      if (ctx.user && !ctx.isStaff) {
-        return res.status(403).json({
-          success: false,
-          message: "Accès refusé : route réservée à l'administration."
-        });
-      }
       const allCourses = (db.courses || []).map(enrichCourseWithMetadata).sort(compareServerFifoAscending);
       res.status(200).json({
         success: true,
@@ -9612,18 +9464,12 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         ? body.targetAudience
         : (typeof body.allowedBadges === 'string' ? [body.allowedBadges] : (typeof body.allowedTiers === 'string' ? [body.allowedTiers] : ['FREEMIUM']));
 
-      const explicitCategories = normalizeBadgeList(rawExplicitCategories);
-      if (explicitCategories.length === 0) {
-        return res.status(400).json({
-          success: false,
-          error: `Badge(s) invalide(s). Valeurs autorisées uniquement : ${CANONICAL_BADGES.join(", ")}`
-        });
-      }
+      const explicitCategories = Array.from(new Set<string>(rawExplicitCategories.map((b: any) => normalizeBadge(String(b)))));
       targetData.userCategories = explicitCategories;
 
       const isPrem = typeof body.isPremium === "boolean" 
         ? body.isPremium 
-        : !explicitCategories.includes('FREEMIUM');
+        : !explicitCategories.some((t: string) => String(t).toUpperCase() === 'FREEMIUM');
 
       const targetAudienceLabels = explicitCategories;
 

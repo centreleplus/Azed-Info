@@ -13,7 +13,7 @@ export const BulkAccessHeaderButton: React.FC<BulkAccessHeaderButtonProps> = ({ 
 
   const handleApplyEssentielToAll = async () => {
     const confirmAction = window.confirm(
-      "Voulez-vous vraiment rendre TOUS les documents existants accessibles aux élèves titulaires du badge 'ESSENTIEL' ?"
+      "Voulez-vous vraiment rendre TOUS les documents existants accessibles aux élèves titulaires du badge 'Essentiel' ?"
     );
 
     if (!confirmAction) return;
@@ -53,7 +53,7 @@ export const BulkAccessHeaderButton: React.FC<BulkAccessHeaderButtonProps> = ({ 
         className={`px-4 py-2.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-white font-bold text-xs rounded-xl shadow-md transition-all cursor-pointer flex items-center gap-2 disabled:opacity-50 disabled:pointer-events-none ${className}`}
       >
         <Zap size={15} className={loading ? "animate-pulse" : "fill-current"} />
-        <span>{loading ? "Application en cours..." : "Accorder l'accès 'ESSENTIEL' à TOUS les documents existants"}</span>
+        <span>{loading ? "Application en cours..." : "⚡ Accorder l'accès 'Essentiel' à TOUS les documents existants"}</span>
       </button>
 
       {feedback && (

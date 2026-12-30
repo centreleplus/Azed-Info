@@ -774,17 +774,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useRealtimeSync((msg) => {
     if (
-      msg.type === "USER_BADGE_UPDATED" ||
-      msg.type === "ENTITLEMENT_SYNC" ||
       msg.type === "ACCOUNT_UPDATED" ||
       msg.type === "USER_UPDATED" ||
       msg.type === "ADMIN_STUDENT_LIST_UPDATED"
     ) {
       if (msg.payload) {
         applyImmediateBadgePayload(msg.payload);
-      }
-      if (msg.type === "USER_BADGE_UPDATED" || msg.type === "ENTITLEMENT_SYNC") {
-        window.dispatchEvent(new CustomEvent("zed_entitlement_changed", { detail: msg.payload || msg }));
       }
       refreshUserData();
     }

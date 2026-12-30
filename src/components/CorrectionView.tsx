@@ -183,7 +183,7 @@ export default function CorrectionView({
     }, 4000);
 
     try {
-      const [corrRes] = await Promise.allSettled([
+      const [corrRes, adminDocsRes] = await Promise.allSettled([
         fetch(`/api/corrections`, {
           cache: "no-store",
           signal: controller.signal,
@@ -196,7 +196,8 @@ export default function CorrectionView({
             "x-user-badge": userBadge,
             "x-user-plan": userBadge
           }
-        }).then((r) => (r.ok ? r.json() : []))
+        }).then((r) => (r.ok ? r.json() : [])),
+        fetch(`/api/admin/documents`, { cache: "no-store", signal: controller.signal }).then((r) => (r.ok ? r.json() : []))
       ]);
       clearTimeout(timeoutId);
 
@@ -204,7 +205,15 @@ export default function CorrectionView({
         corrRes.status === "fulfilled" && Array.isArray(corrRes.value)
           ? corrRes.value
           : [];
-      const mergedRaw = mergeAndPersistDocuments([...corrList]);
+      const adminList =
+        adminDocsRes.status === "fulfilled"
+          ? Array.isArray(adminDocsRes.value?.documents)
+            ? adminDocsRes.value.documents
+            : Array.isArray(adminDocsRes.value)
+            ? adminDocsRes.value
+            : []
+          : [];
+      const mergedRaw = mergeAndPersistDocuments([...adminList, ...corrList]);
       const deletedIds = getDeletedDocumentIds();
 
       if (checkMounted()) {

@@ -158,12 +158,13 @@ export default function DevoirsView({
         "x-user-plan": userBadge
       };
 
-      const [devoirsRes, coursesRes] = await Promise.allSettled([
+      const [devoirsRes, coursesRes, adminDocsRes] = await Promise.allSettled([
         fetch(
           `/api/student/devoirs?category=${encodeURIComponent("Devoirs & Exercices")}`,
           { cache: "no-store", signal: controller.signal, headers }
         ).then((r) => (r.ok ? r.json() : [])),
-        fetch(`/api/courses`, { cache: "no-store", signal: controller.signal, headers }).then((r) => (r.ok ? r.json() : []))
+        fetch(`/api/courses`, { cache: "no-store", signal: controller.signal, headers }).then((r) => (r.ok ? r.json() : [])),
+        fetch(`/api/admin/documents`, { cache: "no-store", signal: controller.signal }).then((r) => (r.ok ? r.json() : []))
       ]);
       if (!checkMounted()) return;
 
@@ -171,8 +172,11 @@ export default function DevoirsView({
       const cList = coursesRes.status === "fulfilled"
         ? (Array.isArray(coursesRes.value?.files) ? coursesRes.value.files : Array.isArray(coursesRes.value) ? coursesRes.value : [])
         : [];
+      const aList = adminDocsRes.status === "fulfilled"
+        ? (Array.isArray(adminDocsRes.value?.documents) ? adminDocsRes.value.documents : Array.isArray(adminDocsRes.value) ? adminDocsRes.value : [])
+        : [];
 
-      const mergedRaw = mergeAndPersistDocuments([...cList, ...dList]);
+      const mergedRaw = mergeAndPersistDocuments([...aList, ...cList, ...dList]);
       const deletedIds = getDeletedDocumentIds();
 
       const uploadedDevoirs = mergedRaw.filter((course: any) => {

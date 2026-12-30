@@ -159,7 +159,7 @@ export const StudentBadge: React.FC<{
   showLabelPrefix?: boolean;
   showIcon?: boolean;
 }> = ({
-  userCategory = "FREEMIUM",
+  userCategory = "Freemium",
   size = 'sm',
   showIcon = true
 }) => {

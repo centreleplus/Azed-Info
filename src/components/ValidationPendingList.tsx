@@ -41,7 +41,7 @@ export const ValidationPendingList: React.FC<ValidationPendingListProps> = ({
         ) : (
           pendingRequests.map((req) => {
             const isFreemium = String(req.planType).toUpperCase() === 'FREEMIUM' || req.amount === 0;
-            const specificFormula = req.activeBadge || req.badge || req.offer || req.subscriptionTier || req.userCategory || req.planType || (isFreemium ? 'FREEMIUM' : 'ESSENTIEL');
+            const specificFormula = req.badge || req.offer || req.subscriptionTier || req.userCategory || req.planType || (isFreemium ? 'Freemium' : 'Live +');
             return (
               <div key={req.id} className="p-4 bg-white border border-slate-100 rounded-2xl flex items-center justify-between gap-4 shadow-sm">
                 <div>

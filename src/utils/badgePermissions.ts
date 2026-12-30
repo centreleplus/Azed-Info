@@ -1,24 +1,33 @@
-import { hasBadgeAccess } from './badgePolicy';
-import { BADGE_HIERARCHY } from '../constants/badges';
-
 export const normalizeText = (text: string = ''): string => {
   return String(text || '')
     .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "") // Enlève les accents (ex: 4ème -> 4eme)
     .trim();
 };
 
 export const BADGE_LEVELS: Record<string, number> = {
-  ...BADGE_HIERARCHY,
+  'freemium': 1,
+  'essentiel': 2,
+  'live +': 3,
+  'live+': 3,
+  'live': 3,
+  'revision +': 4,
+  'revision+': 4,
+  'revision': 4,
+  'integrale': 5,
+  'integral': 5,
+  'premium': 3,
+  'premium+': 4,
+  'premium++': 5
 };
 
-/**
- * STRICT exact-match document access check backed by badgePolicy.hasBadgeAccess.
- */
-export const canAccessDocument = (
-  userBadge: string = 'FREEMIUM',
-  requiredBadge: string | string[] = 'FREEMIUM'
-): boolean => {
-  return hasBadgeAccess(userBadge, Array.isArray(requiredBadge) ? requiredBadge : [requiredBadge]);
+export const canAccessDocument = (userBadge = 'Freemium', requiredBadge = 'Freemium'): boolean => {
+  const normUser = normalizeText(userBadge);
+  const normReq = normalizeText(requiredBadge);
+
+  const userLevel = BADGE_LEVELS[normUser] || 1;
+  const requiredLevel = BADGE_LEVELS[normReq] || 1;
+
+  return userLevel >= requiredLevel;
 };

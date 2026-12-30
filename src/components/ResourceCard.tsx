@@ -2,8 +2,6 @@ import React from "react";
 import { Lock, FileText, Code, BookOpen, Video, Image as ImageIcon } from "lucide-react";
 import { ExerciseItem } from "./ExerciceDetailModal";
 import { getFileAccessUrl, handleViewDocument, resolveDocumentMediaInfo } from "../utils/documentAccess";
-import { extractCanonicalDocBadges } from "../utils/badgePolicy";
-import { BADGE_COLORS } from "../constants/packages";
 
 interface ResourceCardProps {
   key?: string;
@@ -23,9 +21,7 @@ export default function ResourceCard({
   userRole = "student",
   onGoToShop
 }: ResourceCardProps) {
-  const docBadges = extractCanonicalDocBadges(item);
-  const isLocked = Boolean((item as any).isLocked || (item as any).locked || (item as any).accessDenied || (userRole === "student" && item.isPremium && !isPremiumUser));
-  const fileUrl = isLocked ? "" : getFileAccessUrl(item);
+  const fileUrl = getFileAccessUrl(item);
   const mediaInfo = resolveDocumentMediaInfo(item);
 
   const ext = mediaInfo.extension || "pdf";
@@ -36,7 +32,6 @@ export default function ResourceCard({
   const isTxt = mediaInfo.isText;
 
   const handleOpenViewer = () => {
-    if (isLocked) return;
     const docId = item.id || item._id;
     if (docId) {
       window.dispatchEvent(
@@ -63,7 +58,6 @@ export default function ResourceCard({
   };
 
   const handleAction = () => {
-    if (isLocked) return;
     if (isPdf) {
       // OUVERTURE SÉCURISÉE DE L'URL SERVEUR PERMANENTE DANS UN NOUVEL ONGLET
       handleViewDocument(item);
@@ -135,15 +129,12 @@ export default function ResourceCard({
             </span>
           )}
 
-          {docBadges.map((b) => (
-            <span
-              key={b}
-              className={`text-[9px] font-black px-2 py-0.5 rounded flex items-center gap-0.5 shadow-xs ${BADGE_COLORS[b] || "bg-slate-100 text-slate-800 border border-slate-200"}`}
-            >
-              {isLocked && <Lock size={8} />}
-              <span>{b}</span>
+          {item.isPremium && (
+            <span className="text-[9px] font-black bg-amber-500 text-white px-2 py-0.5 rounded-full flex items-center gap-0.5 shadow-xs">
+              <Lock size={8} />
+              <span>PREMIUM</span>
             </span>
-          ))}
+          )}
         </div>
       </div>
 
@@ -177,17 +168,19 @@ export default function ResourceCard({
             Détails
           </button>
 
-          {isLocked ? (
+          {item.isPremium && !isPremiumUser && userRole === "student" ? (
             <button
               onClick={() => {
                 if (onGoToShop) {
                   onGoToShop();
+                } else {
+                  alert("Abonnez-vous à la formule Premium pour accéder à cette ressource.");
                 }
               }}
               className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all shadow-xs"
             >
               <Lock size={10} />
-              <span>{docBadges[0] || "ESSENTIEL"}</span>
+              <span>Débloquer</span>
             </button>
           ) : isPdf ? (
             <button

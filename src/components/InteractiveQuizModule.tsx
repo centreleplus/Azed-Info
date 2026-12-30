@@ -915,7 +915,7 @@ export default function InteractiveQuizModule({
                 <>
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 w-full">
                     {paginatedQuizzes.map((quiz) => {
-                    const isLocked = currentUser.role === "student" && !isUserAuthorized(currentUser.activeBadge || currentUser.badge || currentUser.userCategory || 'FREEMIUM', quiz.allowedBadges || quiz.allowedTiers || quiz.targetTiers || [quiz.requiredBadge || (quiz.isPremium ? 'ESSENTIEL' : 'FREEMIUM')]);
+                    const isLocked = currentUser.role === "student" && !isUserAuthorized(currentUser.activeBadge || currentUser.badge || currentUser.status || 'Freemium', quiz.allowedBadges || quiz.allowedTiers || quiz.targetTiers || [quiz.requiredBadge || (quiz.isPremium ? 'ESSENTIEL' : 'FREEMIUM')]);
 
                     return (
                       <div
@@ -1124,7 +1124,7 @@ export default function InteractiveQuizModule({
 
                 {/* Colonne Droite (70% / lg:col-span-8) : Espace de travail questions & réponses */}
                 <div className="lg:col-span-8 space-y-6">
-                  {currentUser.role === "student" && !isUserAuthorized(currentUser.activeBadge || currentUser.badge || currentUser.userCategory || 'FREEMIUM', selectedQuiz.allowedBadges || selectedQuiz.allowedTiers || selectedQuiz.targetTiers || [selectedQuiz.requiredBadge || (selectedQuiz.isPremium ? 'ESSENTIEL' : 'FREEMIUM')]) ? (
+                  {currentUser.role === "student" && !isUserAuthorized(currentUser.activeBadge || currentUser.badge || currentUser.status || 'Freemium', selectedQuiz.allowedBadges || selectedQuiz.allowedTiers || selectedQuiz.targetTiers || [selectedQuiz.requiredBadge || (selectedQuiz.isPremium ? 'ESSENTIEL' : 'FREEMIUM')]) ? (
                     <div className="border border-amber-200 rounded-2xl p-8 bg-amber-50/20 text-center space-y-4 max-w-md mx-auto">
                       <div className="mx-auto w-12 h-12 bg-amber-100 rounded-full flex items-center justify-center text-amber-600">
                         <Lock size={20} />

@@ -28,8 +28,8 @@ export const StudentTableRow: React.FC<StudentTableRowProps> = ({
     p.category === (student as any).packCategory ||
     p.category === (student as any).category ||
     p.category === (student as any).subscriptionCategory ||
-    (student.accountType === 'freemium' && String(p.category || '').toUpperCase() === 'FREEMIUM') ||
-    (student.accountType === 'premium' && String(p.category || '').toUpperCase() === 'ESSENTIEL')
+    (student.accountType === 'freemium' && (p.category === 'FREEMIUM' || p.category === 'Freemium')) ||
+    (student.accountType === 'premium' && (p.category === 'PREMIUM' || p.category === 'Premium'))
   );
 
   const isBlocked = student.status === 'disabled' || (student as any).isBlocked;
@@ -39,8 +39,8 @@ export const StudentTableRow: React.FC<StudentTableRowProps> = ({
     student.studyGroup && student.studyGroup !== 'Non assigné' && student.studyGroup !== ''
   );
 
-  const packCategory = student.activeBadge || student.badge || matchedPack?.category || (student as any).packCategory || (student.accountType === 'premium' ? 'ESSENTIEL' : 'FREEMIUM');
-  const badgeLabel = String(packCategory).toUpperCase();
+  const packCategory = matchedPack?.category || (student as any).packCategory || (student.accountType === 'premium' ? 'Premium' : 'Freemium');
+  const badgeLabel = matchedPack?.badgeLabel || student.badgeLabel || student.badge_label || (student.accountType === 'premium' ? '⭐ Premium' : 'Option Gratuit');
 
   return (
     <tr className="border-b border-slate-100 hover:bg-slate-50/50 transition-colors">

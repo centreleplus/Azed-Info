@@ -211,7 +211,7 @@ export default function TextViewerPage({
     ? activeEx.targetTiers
     : (activeEx?.allowedTiers && activeEx.allowedTiers.length > 0)
     ? activeEx.allowedTiers
-    : [activeEx?.requiredBadge || (activeEx?.isPremium ? "ESSENTIEL" : "FREEMIUM")];
+    : [activeEx?.requiredBadge || (activeEx?.isPremium ? "Essentiel" : "Freemium")];
 
   const studentTier = normalizeBadgeName(getStudentActiveTier(effectiveUser));
 

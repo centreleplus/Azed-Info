@@ -366,8 +366,6 @@ export default function AdminConsole({
 
     if (
       msg.type === "USER_PASSWORD_UPDATED" ||
-      msg.type === "USER_BADGE_UPDATED" ||
-      msg.type === "ENTITLEMENT_SYNC" ||
       msg.type === "USER_UPDATED" ||
       msg.type === "ACCOUNT_UPDATED" ||
       msg.type === "ADMIN_STUDENT_LIST_UPDATED" ||
@@ -468,7 +466,7 @@ export default function AdminConsole({
     pdfName: "",
     reminder: "",
     isPremium: false,
-    allowedTiers: ['FREEMIUM', 'ESSENTIEL'] as StudentTier[],
+    allowedTiers: ['Freemium', 'Essentiel'] as StudentTier[],
     targetClass: "4ème",
     grade: "4ème",
     sections: ["Tous"] as string[],
@@ -629,7 +627,7 @@ export default function AdminConsole({
     module: "Algorithmes Avancés",
     isPremium: true,
     targetTiers: ['FREEMIUM', 'ESSENTIEL'] as StudentTier[],
-    targetAudience: ['FREEMIUM', 'ESSENTIEL'] as string[],
+    targetAudience: ['Freemium', 'Essentiel'] as string[],
     fileType: "pdf" as "mp4" | "pdf" | "txt" | "py" | "png" | "jpg" | "jpeg" | "webp" | string,
     contentType: "course" as "course" | "exercise" | "quiz" | "exercise_corrected" | "devoirs_exercices_fiches_cours" | "revision",
     videoUrl: "",
@@ -656,7 +654,7 @@ export default function AdminConsole({
   const [newQuizSection, setNewQuizSection] = useState("Sciences de l'Informatique");
   const [newQuizDifficulty, setNewQuizDifficulty] = useState<"Debutant" | "Intermediaire" | "Avance">("Intermediaire");
   const [newQuizIsPremium, setNewQuizIsPremium] = useState(true);
-  const [newQuizAllowedTiers, setNewQuizAllowedTiers] = useState<StudentTier[]>(['FREEMIUM', 'ESSENTIEL']);
+  const [newQuizAllowedTiers, setNewQuizAllowedTiers] = useState<StudentTier[]>(['Freemium', 'Essentiel']);
   const [newQuizScore, setNewQuizScore] = useState(20);
   const [newQuizTrimester, setNewQuizTrimester] = useState("1er trimestre");
 
@@ -2222,7 +2220,7 @@ export default function AdminConsole({
       const targetAudienceObj: TargetAudience = {
         gradeLevels: targetAudienceGradeLevels.length > 0 ? targetAudienceGradeLevels as any : ["Tous les niveaux"],
         streams: targetAudienceStreams.length > 0 ? targetAudienceStreams as any : ["Toutes les sections"],
-        userCategories: newQuizAllowedTiers.length > 0 ? newQuizAllowedTiers as any : ["FREEMIUM", "ESSENTIEL", "LIVE+", "REVISION+", "INTEGRAL"]
+        userCategories: newQuizAllowedTiers.length > 0 ? newQuizAllowedTiers as any : ["Freemium", "Essentiel", "Live +", "Révision +", "Intégrale"]
       };
 
       const payload = {
@@ -2778,7 +2776,7 @@ export default function AdminConsole({
     const targetAudienceObj: TargetAudience = {
       gradeLevels: docGrades as any,
       streams: docSections as any,
-      userCategories: newMaterial.targetTiers.length > 0 ? newMaterial.targetTiers as any : ["FREEMIUM", "ESSENTIEL", "LIVE+", "REVISION+", "INTEGRAL"]
+      userCategories: newMaterial.targetTiers.length > 0 ? newMaterial.targetTiers as any : ["Freemium", "Essentiel", "Live +", "Révision +", "Intégrale"]
     };
 
     const nowIso = new Date().toISOString();
@@ -3607,7 +3605,7 @@ export default function AdminConsole({
           pdfName: "",
           reminder: "",
           isPremium: false,
-          allowedTiers: ['FREEMIUM', 'ESSENTIEL'] as StudentTier[],
+          allowedTiers: ['Freemium', 'Essentiel'] as StudentTier[],
           targetClass: "4ème",
           grade: "4ème",
           sections: ["Tous"],
@@ -3922,7 +3920,7 @@ export default function AdminConsole({
                         </td>
                         <td className="p-4">
                           <UniversalBadge 
-                            category={getHighestPack(u.activePackages || [u.activeBadge, u.badge, u.userCategory, u.tier, u.badgeLabel, u.accountType === 'freemium' ? 'FREEMIUM' : 'ESSENTIEL'])} 
+                            category={getHighestPack(u.activePackages || [u.status, u.userCategory, u.tier, u.badgeLabel, u.accountType === 'freemium' ? 'Freemium' : 'Live +'])} 
                             size="sm" 
                           />
                         </td>

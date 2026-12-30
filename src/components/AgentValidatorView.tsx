@@ -334,7 +334,7 @@ export const AgentValidatorView: React.FC = () => {
                   return (
                     <tr key={r.id} className="hover:bg-slate-50/70 transition-colors">
                       {(() => {
-                        const specificCategory = (r as any).activeBadge || (r as any).badge || (r as any).offer || (r as any).subscriptionTier || r.planType || (isFreemium ? "FREEMIUM" : "ESSENTIEL");
+                        const specificCategory = (r as any).badge || (r as any).offer || (r as any).subscriptionTier || r.planType || (isFreemium ? "Freemium" : "Live +");
                         return (
                           <>
                             <td className="p-4">

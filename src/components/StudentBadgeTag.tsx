@@ -3,17 +3,17 @@ import { UnifiedBadge } from './BadgeConfig';
 import { normalizePackName } from '../constants/packages';
 
 interface StudentBadgeProps {
-  packCategory?: 'FREEMIUM' | 'ESSENTIEL' | 'LIVE+' | 'REVISION+' | 'INTEGRAL' | string;
+  packCategory?: 'Freemium' | 'Essentiel' | 'Live +' | 'Révision +' | 'Intégrale' | string;
   badgeLabel?: string;
   isGroupAssigned?: boolean;
 }
 
 export const StudentBadgeTag: React.FC<StudentBadgeProps> = ({ 
-  packCategory = 'FREEMIUM', 
+  packCategory = 'Freemium', 
   badgeLabel,
   isGroupAssigned = false 
 }) => {
-  const resolved = normalizePackName(badgeLabel || packCategory || 'FREEMIUM');
+  const resolved = normalizePackName(badgeLabel || packCategory || 'Freemium');
 
   return (
     <div className="flex items-center gap-1.5 mt-1 flex-wrap">

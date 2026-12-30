@@ -1,36 +1,23 @@
 import { OfferPack } from '../types/offers';
-import { normalizeStrictBadge } from './badgePolicy';
 
-export const updateExistingStudentsBadges = async (
-  studentsList: any[],
-  activePacks: (OfferPack | any)[]
-) => {
-  return studentsList.map((student) => {
-    const studentBadge = normalizeStrictBadge(
-      student.activeBadge || student.badge || student.subscriptionCategory || student.packCategory || student.accountType,
-      'FREEMIUM'
-    );
-
-    const matchingPack =
-      activePacks.find((p) => p.id === (student.packId || student.pack_id)) ||
-      activePacks.find(
-        (p) => normalizeStrictBadge(p.category || p.badgeLabel || p.badge, null) === studentBadge
-      ) ||
-      activePacks.find((p) => normalizeStrictBadge(p.category, null) === 'FREEMIUM');
-
-    const resolvedBadge = matchingPack
-      ? normalizeStrictBadge(matchingPack.category || matchingPack.badgeLabel || matchingPack.badge, studentBadge)
-      : studentBadge;
+export const updateExistingStudentsBadges = async (studentsList: any[], activePacks: (OfferPack | any)[]) => {
+  return studentsList.map(student => {
+    // Association automatique avec l'offre active par ID, catégorie ou type de souscription
+    const matchingPack = activePacks.find(p => p.id === (student.packId || student.pack_id))
+      || activePacks.find(p => p.category === (student.subscriptionCategory || student.category || student.packCategory))
+      || activePacks.find(p => {
+        if (student.accountType === 'freemium') return p.category === 'FREEMIUM' || p.category === 'Freemium';
+        if (student.accountType === 'premium') return p.category === 'PREMIUM' || p.category === 'Premium';
+        return false;
+      })
+      || activePacks.find(p => p.category === 'FREEMIUM' || p.category === 'Freemium');
 
     return {
       ...student,
-      badge: resolvedBadge,
-      activeBadge: resolvedBadge,
-      badgeLabel: resolvedBadge,
-      badge_label: resolvedBadge,
-      packCategory: resolvedBadge,
-      badgeType: matchingPack ? matchingPack.badgeType || matchingPack.badge_type : student.badgeType,
-      updatedAt: new Date().toISOString(),
+      badgeLabel: matchingPack ? (matchingPack.badgeLabel || matchingPack.badge) : (student.badgeLabel || student.subscriptionCategory || 'Option Gratuit'),
+      packCategory: matchingPack ? matchingPack.category : (student.accountType === 'premium' ? 'Premium' : 'Freemium'),
+      badgeType: matchingPack ? (matchingPack.badgeType || matchingPack.badge_type) : student.badgeType,
+      updatedAt: new Date().toISOString()
     };
   });
 };
