@@ -7,10 +7,11 @@ import {
   getBannerMediaItem,
   getMenuIconMediaItem 
 } from './mediaIconsStore';
-import { BookOpen, FileText, CheckSquare, Sparkles, Grid, ArrowRight, Video } from 'lucide-react';
+import { BookOpen, FileText, CheckSquare, Sparkles, Grid, ArrowRight, Video, Lock } from 'lucide-react';
 import { BADGE_COLORS } from '../constants/packages';
 import { resolveSafePdfUrl, openOrDownloadPdfDocument, getStoredDocuments, getDeletedDocumentIds, mergeAndPersistDocuments, getGlobalDocuments } from '../utils/documentAccess';
 import { filterDocuments, compareFifoAscending, normalize, normalizeString } from '../utils/documentFilter';
+import { extractCanonicalDocBadges, hasBadgeAccess, resolveUserCanonicalBadge } from '../utils/badgePolicy';
 import { getActiveUserSynced } from './AuthContext';
 import ShimmerSkeleton from './ui/ShimmerSkeleton';
 
@@ -236,12 +237,12 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
       </div>
 
       {/* 4. BIBLIOTHÈQUE STRICTEMENT FILTRÉE DE L'ESPACE ÉLÈVE (GESTION DOCUMENTS) */}
-      <StudentDocumentLibrary selectedPeriod={selectedPeriod} />
+      <StudentDocumentLibrary selectedPeriod={selectedPeriod} onNavigateToTab={onNavigateToTab} />
     </div>
   );
 };
 
-export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ selectedPeriod }) => {
+export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string; onNavigateToTab?: (tab: string) => void }> = ({ selectedPeriod, onNavigateToTab }) => {
   const { user } = useAuth();
   const [validatedDocs, setValidatedDocs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -252,7 +253,7 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
       ? JSON.parse(localStorage.getItem("current_user")!)
       : null;
     const effectiveUser = syncedUser ? { ...storedUser, ...user, ...syncedUser } : (user || storedUser);
-    const activeBadge = effectiveUser?.activeBadge || effectiveUser?.badge || (effectiveUser as any)?.statusBadge || effectiveUser?.userCategory || effectiveUser?.status || 'FREEMIUM';
+    const activeBadge = resolveUserCanonicalBadge(effectiveUser);
     const userGrade = effectiveUser?.grade || effectiveUser?.level || '';
     const userSection = effectiveUser?.section || (effectiveUser as any)?.stream || '';
 
@@ -355,6 +356,10 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
     window.addEventListener('document-updated', handleSync);
     window.addEventListener('documents-updated', handleSync);
     window.addEventListener('admin-content-updated', handleSync);
+    window.addEventListener('user-badge-updated', handleSync);
+    window.addEventListener('zed_badge_updated', handleSync);
+    window.addEventListener('zed_badge_sync_event', handleSync);
+    window.addEventListener('zed_user_data_synced', handleSync);
     window.addEventListener('realtime-event', handleSync);
 
     let bc: BroadcastChannel | null = null;
@@ -370,6 +375,10 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
       window.removeEventListener('document-updated', handleSync);
       window.removeEventListener('documents-updated', handleSync);
       window.removeEventListener('admin-content-updated', handleSync);
+      window.removeEventListener('user-badge-updated', handleSync);
+      window.removeEventListener('zed_badge_updated', handleSync);
+      window.removeEventListener('zed_badge_sync_event', handleSync);
+      window.removeEventListener('zed_user_data_synced', handleSync);
       window.removeEventListener('realtime-event', handleSync);
       if (bc) {
         try { bc.close(); } catch (e) {}
@@ -390,7 +399,10 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
       msg.type === "COURSE_CREATED" ||
       msg.type === "COURSE_DELETED" ||
       msg.type === "ACCOUNT_UPDATED" ||
-      msg.type === "USER_UPDATED"
+      msg.type === "USER_UPDATED" ||
+      msg.type === "USER_BADGE_UPDATED" ||
+      msg.type === "ENTITLEMENT_SYNC" ||
+      msg.type === "ADMIN_STUDENT_LIST_UPDATED"
     ) {
       loadDocs();
     }
@@ -438,19 +450,14 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
                   </span>
                   <div className="flex flex-wrap gap-1 items-center">
                     {(() => {
-                      const badges: string[] = Array.isArray(doc.allowedBadges) && doc.allowedBadges.length > 0
-                        ? doc.allowedBadges
-                        : Array.isArray(doc.allowedTiers) && doc.allowedTiers.length > 0
-                        ? doc.allowedTiers
-                        : [doc.requiredBadge || doc.badgeType || 'Freemium'];
+                      const badges = extractCanonicalDocBadges(doc);
 
                       return badges.map((badge: string) => {
-                        const norm = (badge || '').trim();
                         return (
                           <span
                             key={badge}
                             className={`badge text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-md ${
-                              BADGE_COLORS[norm] || 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                              BADGE_COLORS[badge] || 'bg-indigo-50 text-indigo-700 border border-indigo-200'
                             }`}
                           >
                             {badge}
@@ -471,7 +478,23 @@ export const StudentDocumentLibrary: React.FC<{ selectedPeriod?: string }> = ({ 
               </div>
 
               {(() => {
-                const resolvedHref = resolveSafePdfUrl(doc);
+                const liveBadge = resolveUserCanonicalBadge(user || getActiveUserSynced());
+                const isStudentRole = String(user?.role || 'student').toLowerCase() === 'student';
+                const docBadges = extractCanonicalDocBadges(doc);
+                const isLocked = isStudentRole && (Boolean(doc.isLocked) || !hasBadgeAccess(liveBadge, docBadges));
+                const resolvedHref = isLocked ? '' : resolveSafePdfUrl(doc);
+                if (isLocked) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateToTab?.('shop')}
+                      className="mt-2 w-full py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold text-center transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                    >
+                      <Lock size={13} />
+                      <span>Débloquer ({docBadges.join(' / ')})</span>
+                    </button>
+                  );
+                }
                 return resolvedHref ? (
                   <a 
                     href={resolvedHref} 

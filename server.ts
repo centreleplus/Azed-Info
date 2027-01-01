@@ -14,6 +14,16 @@ import { migrateQuizBadges, normalizeQuizBadge } from "./src/scripts/migrateQuiz
 import { autoGlobalMigration } from "./src/scripts/autoGlobalMigration";
 import { normalizeDocumentsDatabase, normalizeDocumentRecord } from "./src/scripts/normalizeDocumentsDb";
 import { normalizeBadgeName, isUserAuthorized, BADGE_HIERARCHY, checkAccessPermission, normalizeBadge, resolveBadge } from "./src/config/badges";
+import {
+  CANONICAL_BADGES,
+  normalizeStrictBadgeDetailed,
+  normalizeStrictBadge,
+  normalizeBadgeList,
+  extractCanonicalDocBadges,
+  hasBadgeAccess,
+  resolveUserCanonicalBadge,
+  redactLockedDocument,
+} from "./src/utils/badgePolicy";
 import { INITIAL_OFFERS } from "./src/types/offers";
 import {
   isEligibleForRE,
@@ -830,22 +840,21 @@ function canStudentAccessContent(
     (userGrade === "1ère" && docGrades.includes("1ère"));
   if (!matchStream) return false;
 
-  // 3. Validation hiérarchique du Badge (0..4)
+  // 3. Validation par appartenance stricte aux badges autorisés (set-membership)
   const rawBadge = studentProfile?.activeBadge || studentProfile?.category || studentProfile?.badge || studentProfile?.subscriptionPackage || studentProfile?.tier || "FREEMIUM";
-  const studentBadge = normalizeBadge(String(rawBadge));
-  const studentRank = USER_RANK[studentBadge] ?? 0;
+  const studentBadge = normalizeStrictBadge(String(rawBadge), "FREEMIUM") || "FREEMIUM";
 
-  const userCats = (
+  const userCats = normalizeBadgeList(
     Array.isArray(target.userCategories) && target.userCategories.length > 0 ? target.userCategories :
+    Array.isArray(target.allowedBadges) && target.allowedBadges.length > 0 ? target.allowedBadges :
     Array.isArray(target.allowedTiers) && target.allowedTiers.length > 0 ? target.allowedTiers :
-    (target.requiredBadge ? [target.requiredBadge] : [])
-  ).map((b: any) => normalizeBadge(String(b)));
+    (target.requiredBadge ? [target.requiredBadge] : ['FREEMIUM'])
+  );
 
-  if (userCats.length === 0 || userCats.includes('FREEMIUM')) {
+  if (userCats.length === 0) {
     return true;
   }
-  const minDocRank = Math.min(...userCats.map((b: string) => USER_RANK[b] ?? 0));
-  return studentRank >= minDocRank;
+  return hasBadgeAccess(studentBadge, userCats);
 }
 
 function getDocumentCanonicalCategory(doc: any): "CORRECTION" | "DEVOIR" | "HYBRID" | "QUIZ" | "COURSE" {
@@ -885,10 +894,31 @@ function getDocumentCanonicalCategory(doc: any): "CORRECTION" | "DEVOIR" | "HYBR
   return "COURSE";
 }
 
+function parseCookieValue(cookieHeader: unknown, name: string): string {
+  if (typeof cookieHeader !== "string" || !cookieHeader) return "";
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    if (key === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return "";
+}
+
 function resolveStudentContextFromRequest(req: any, dbInstance: any) {
+  const cookieUid = parseCookieValue(req.headers?.cookie, "azed_uid");
   const reqUserId = (
     req.headers["x-user-id"] ||
     req.query.userId ||
+    req.query.uid ||
+    cookieUid ||
     req.headers["authorization"]?.replace("Bearer ", "") ||
     (req as any).user?.id ||
     (req as any).user?._id ||
@@ -917,15 +947,6 @@ function resolveStudentContextFromRequest(req: any, dbInstance: any) {
 
   const isStaff = role === "admin" || role === "agent";
 
-  const dbRawBadge =
-    user?.activeBadge ||
-    user?.badge ||
-    user?.statusBadge ||
-    user?.userCategory ||
-    (Array.isArray(user?.activePackages) && user.activePackages[0]) ||
-    (Array.isArray(user?.packs) && user.packs[0]) ||
-    "";
-
   const headerRawBadge =
     req.headers["x-user-badge"] ||
     req.headers["x-user-active-badge"] ||
@@ -936,12 +957,11 @@ function resolveStudentContextFromRequest(req: any, dbInstance: any) {
     req.query.badge ||
     "";
 
-  const dbBadge = dbRawBadge ? normalizeBadge(String(dbRawBadge)) : "FREEMIUM";
-  const headerBadge = headerRawBadge ? normalizeBadge(String(headerRawBadge)) : "FREEMIUM";
-  const dbRank = USER_RANK[dbBadge] ?? 0;
-  const headerRank = USER_RANK[headerBadge] ?? 0;
-  const studentRank = Math.max(dbRank, headerRank);
-  const studentBadge = RANK_TO_CANONICAL_BADGE[studentRank] || headerBadge || dbBadge || "FREEMIUM";
+  const dbBadge = dbUser ? (resolveUserCanonicalBadge(dbUser) || "FREEMIUM") : "FREEMIUM";
+  const headerBadge = headerRawBadge ? (normalizeStrictBadge(String(headerRawBadge), "FREEMIUM") || "FREEMIUM") : "FREEMIUM";
+  // Database user record is strictly authoritative over stale client headers
+  const studentBadge = dbUser ? dbBadge : headerBadge;
+  const studentRank = USER_RANK[studentBadge] ?? 0;
 
   const headerGrade = String(req.headers["x-user-grade"] || req.query.grade || req.query.level || "").trim();
   const dbGrade = String(user?.grade || user?.level || user?.gradeLevel || "").trim();
@@ -2757,6 +2777,48 @@ async function startServer() {
     ".csv": "text/csv; charset=utf-8",
     ".json": "application/json; charset=utf-8",
   };
+  app.use("/uploads", (req, res, next) => {
+    try {
+      const reqRelPath = decodeURIComponent((req.path || "").replace(/^\/+/, "")).split(/[?#]/)[0];
+      if (!reqRelPath || reqRelPath.startsWith("products/") || reqRelPath.startsWith("icons/") || reqRelPath.startsWith("avatars/")) {
+        return next();
+      }
+      const liveDb = loadDb();
+      const targetUploadUrl = `/uploads/${reqRelPath}`;
+      const matchedDoc = (liveDb.courses || []).find((c: any) => {
+        if (!c || c.deleted) return false;
+        const candidates = [c.fileUrl, c.videoUrl, c.supportUrl, c.pdfUrl, c.url, c.storageKey, c.attachmentName, c.fileName];
+        return candidates.some((val) => {
+          if (typeof val !== "string" || !val.trim()) return false;
+          const clean = val.trim().split(/[?#]/)[0];
+          return clean === targetUploadUrl || clean === reqRelPath || clean.endsWith(`/${reqRelPath}`);
+        });
+      });
+
+      if (!matchedDoc) {
+        return next();
+      }
+
+      const ctx = resolveStudentContextFromRequest(req, liveDb);
+      if (ctx.isStaff) {
+        return next();
+      }
+
+      const allowedBadges = extractCanonicalDocBadges(matchedDoc);
+      if (!hasBadgeAccess(ctx.studentBadge, allowedBadges)) {
+        return res.status(403).json({
+          success: false,
+          error: "Accès refusé (403) : votre badge actuel ne permet pas d'accéder à ce fichier.",
+          requiredBadges: allowedBadges,
+          userBadge: ctx.studentBadge
+        });
+      }
+    } catch {
+      // Allow static fallback only if lookup itself failed unexpectedly
+    }
+    return next();
+  });
+
   app.use(
     "/uploads",
     express.static(UPLOADS_DIR, {
@@ -2986,13 +3048,8 @@ async function startServer() {
       msg: "Votre session a été ouverte sur un autre appareil."
     });
 
-    const ALLOWED_BADGES = ['Freemium', 'Essentiel', 'Live +', 'Révision +', 'Intégrale'];
-    const rawBadge = (user as any).activeBadge || user.badge || (user as any).statusBadge || user.userCategory || (user.activePackages && user.activePackages[0]) || (user.packs && user.packs[0]) || 'Freemium';
-    const resolvedBadge = ALLOWED_BADGES.find(b => b.toLowerCase() === String(rawBadge).toLowerCase()) ||
-      (String(rawBadge).toUpperCase().includes('ESSENTIEL') ? 'Essentiel' :
-       String(rawBadge).toUpperCase().includes('LIVE') ? 'Live +' :
-       String(rawBadge).toUpperCase().includes('REVIS') ? 'Révision +' :
-       String(rawBadge).toUpperCase().includes('INTEGRAL') ? 'Intégrale' : 'Freemium');
+    const resolvedBadge = resolveUserCanonicalBadge(user) || "FREEMIUM";
+    res.cookie("azed_uid", user.id, { path: "/", sameSite: "lax" });
 
     res.json({
       token: `jwt_simulated_${user.id}_${newSessionId}`,
@@ -3002,6 +3059,8 @@ async function startServer() {
         activeBadge: resolvedBadge,
         badge: resolvedBadge,
         statusBadge: resolvedBadge,
+        tierBadge: resolvedBadge,
+        badgeLabel: resolvedBadge,
         userCategory: resolvedBadge,
         offer: resolvedBadge,
         subscriptionTier: resolvedBadge,
@@ -3611,8 +3670,13 @@ async function startServer() {
       });
     }
 
-    const rawBadge = (user as any).subscriptionBadge || (user as any).activeBadge || user.badge || (user as any).statusBadge || user.userCategory || (user.activePackages && user.activePackages[0]) || (user.packs && user.packs[0]) || 'FREEMIUM';
-    const resolvedBadge = normalizeBadge(rawBadge);
+    const resolvedBadge = resolveUserCanonicalBadge(user) || "FREEMIUM";
+    const safeAccountStatus =
+      user.status === "pending" || user.status === "disabled" || user.status === "active"
+        ? user.status
+        : "active";
+
+    res.cookie("azed_uid", user.id, { path: "/", sameSite: "lax" });
 
     res.json({
       success: true,
@@ -3625,18 +3689,24 @@ async function startServer() {
         role: user.role,
         grade: user.grade,
         section: user.section,
+        status: safeAccountStatus,
         activeBadge: resolvedBadge,
         badge: resolvedBadge,
         statusBadge: resolvedBadge,
-        status: resolvedBadge,
+        tierBadge: resolvedBadge,
+        badgeLabel: resolvedBadge,
         userCategory: resolvedBadge,
         offer: resolvedBadge,
         subscriptionTier: resolvedBadge,
         activePackages: [resolvedBadge],
         packs: [resolvedBadge],
+        accountType: resolvedBadge === "FREEMIUM" ? "freemium" : "premium",
+        isPremium: resolvedBadge !== "FREEMIUM",
         avatarUrl: user.avatarUrl,
         activeSessionId: user.activeSessionId,
         subscriptionExpiresAt: user.subscriptionExpiresAt,
+        quizProgress: (user as any).quizProgress || {},
+        progressHistory: (user as any).progressHistory || [],
         quizHistory: user.quizHistory || [],
         purchaseHistory: user.purchaseHistory || (user as any).purchases || []
       }
@@ -4742,7 +4812,15 @@ async function startServer() {
       return res.status(404).json({ msg: "Utilisateur introuvable." });
     }
 
-    if (status !== undefined) user.status = status;
+    const previousBadge = resolveUserCanonicalBadge(user) || "FREEMIUM";
+    const preservedQuizProgress = (user as any).quizProgress;
+    const preservedProgressHistory = (user as any).progressHistory;
+    const preservedQuizHistory = user.quizHistory;
+    const preservedPurchaseHistory = user.purchaseHistory || (user as any).purchases;
+
+    if (status === "active" || status === "pending" || status === "disabled") {
+      user.status = status;
+    }
     if (verified !== undefined) user.verified = verified;
     if (grade !== undefined) user.grade = grade;
     if (section !== undefined) user.section = section;
@@ -4767,18 +4845,44 @@ async function startServer() {
       user.rate = isProf ? 0.20 : 0.10;
     }
 
-    // Handle subscription model changes explicitly with the 5 tier system (FREEMIUM, ESSENTIEL, LIVE+, REVISION+, INTEGRAL)
-    if (subscriptionType !== undefined || req.body.userCategory !== undefined || req.body.activeBadge !== undefined || req.body.badge !== undefined || req.body.activePlan !== undefined) {
-      const rawInput = subscriptionType !== undefined ? subscriptionType : (req.body.userCategory !== undefined ? req.body.userCategory : (req.body.activeBadge || req.body.badge || req.body.activePlan));
-      const categoryKey = normalizeBadge(rawInput);
+    let badgeChanged = false;
+    // Handle subscription model changes explicitly with the 5 canonical badges (FREEMIUM, ESSENTIEL, LIVE+, REVISION+, INTEGRAL)
+    if (
+      subscriptionType !== undefined ||
+      req.body.userCategory !== undefined ||
+      req.body.activeBadge !== undefined ||
+      req.body.badge !== undefined ||
+      req.body.newBadge !== undefined ||
+      req.body.subscriptionTier !== undefined ||
+      req.body.activePlan !== undefined
+    ) {
+      const rawInput =
+        req.body.activeBadge ??
+        req.body.newBadge ??
+        req.body.badge ??
+        req.body.subscriptionTier ??
+        subscriptionType ??
+        req.body.userCategory ??
+        req.body.activePlan;
 
-      user.userCategory = categoryKey;
-      user.subscriptionType = categoryKey as any;
-      const badge = BADGE_MAP_STYLES[categoryKey] || BADGE_MAP_STYLES["FREEMIUM"];
-      const canonicalBadge = categoryKey;
+      const strictBadge = normalizeStrictBadgeDetailed(rawInput);
+      if (!strictBadge.valid || !strictBadge.badge) {
+        return res.status(400).json({
+          success: false,
+          message: `Badge invalide "${String(rawInput)}". Valeurs autorisées : ${CANONICAL_BADGES.join(", ")}`
+        });
+      }
+
+      const canonicalBadge = strictBadge.badge;
+      badgeChanged = true;
+
+      user.userCategory = canonicalBadge;
+      user.subscriptionType = canonicalBadge as any;
+      const badge = BADGE_MAP_STYLES[canonicalBadge] || BADGE_MAP_STYLES["FREEMIUM"];
       user.badge = canonicalBadge;
       user.activeBadge = canonicalBadge;
       (user as any).statusBadge = canonicalBadge;
+      (user as any).subscriptionBadge = canonicalBadge;
       (user as any).offer = canonicalBadge;
       user.subscriptionTier = canonicalBadge;
       user.activePackages = [canonicalBadge];
@@ -4786,25 +4890,27 @@ async function startServer() {
       user.badgeLabel = canonicalBadge;
       user.badgeStyle = badge.style;
       user.tierBadge = canonicalBadge;
+      (user as any).accessState = `${canonicalBadge} ACTIF`;
+      (user as any).accessStatus = `${canonicalBadge} ACTIF`;
       user.expirationWarningSent = false;
 
-      if (categoryKey === "FREEMIUM") {
+      if (canonicalBadge === "FREEMIUM") {
         user.accountType = "freemium";
         user.subscriptionExpiresAt = undefined;
       } else {
         user.accountType = "premium";
-        user.status = "active";
-        user.verified = true;
+        if (user.status !== "disabled") {
+          user.status = "active";
+          user.verified = true;
+        }
 
         const now = new Date();
         if (subscriptionExpiresAt) {
           user.subscriptionExpiresAt = new Date(subscriptionExpiresAt).toISOString();
-        } else if (categoryKey === "REVISION+") {
-          // Pack révision (Avril/Mai ou +60 jours)
+        } else if (canonicalBadge === "REVISION+") {
           now.setMonth(now.getMonth() + 2);
           user.subscriptionExpiresAt = now.toISOString();
         } else {
-          // Annuel (Essentiel, Live +, Intégrale)
           now.setFullYear(now.getFullYear() + 1);
           user.subscriptionExpiresAt = now.toISOString();
         }
@@ -4825,6 +4931,7 @@ async function startServer() {
           user.badgeLabel = "ESSENTIEL";
           user.badgeStyle = BADGE_MAP_STYLES["ESSENTIEL"].style;
           user.tierBadge = "ESSENTIEL";
+          badgeChanged = true;
         }
       } else {
         user.subscriptionExpiresAt = undefined;
@@ -4835,37 +4942,75 @@ async function startServer() {
         user.badgeLabel = "FREEMIUM";
         user.badgeStyle = BADGE_MAP_STYLES["FREEMIUM"].style;
         user.tierBadge = "FREEMIUM";
+        badgeChanged = true;
       }
       user.expirationWarningSent = false;
     }
 
-    if (subscriptionExpiresAt !== undefined && subscriptionType === undefined && req.body.userCategory === undefined && req.body.activeBadge === undefined) {
+    if (subscriptionExpiresAt !== undefined && subscriptionType === undefined && req.body.userCategory === undefined && req.body.activeBadge === undefined && req.body.badge === undefined) {
       user.subscriptionExpiresAt = subscriptionExpiresAt ? new Date(subscriptionExpiresAt).toISOString() : undefined;
       user.expirationWarningSent = false;
     }
 
+    // Never allow badge names to corrupt account status, and preserve progression/purchases
+    if (user.status !== "active" && user.status !== "pending" && user.status !== "disabled") {
+      user.status = "active";
+    }
+    if (preservedQuizProgress !== undefined) (user as any).quizProgress = preservedQuizProgress;
+    if (preservedProgressHistory !== undefined) (user as any).progressHistory = preservedProgressHistory;
+    if (preservedQuizHistory !== undefined) user.quizHistory = preservedQuizHistory;
+    if (preservedPurchaseHistory !== undefined) user.purchaseHistory = preservedPurchaseHistory;
+
+    const updatedBadge = resolveUserCanonicalBadge(user) || "FREEMIUM";
+    const updatedAt = new Date().toISOString();
+    (user as any).updatedAt = updatedAt;
+
     saveDb(db);
-    broadcastRealtime("ACCOUNT_UPDATED", {
-      message: "Vos accès et forfaits ont été mis à jour par l'administration.",
-      studentData: user,
+
+    const badgeEventPayload = {
+      userId: user.id,
+      id: user.id,
       studentId: user.id,
-      user
-    });
+      email: user.email,
+      previousBadge,
+      newBadge: updatedBadge,
+      badge: updatedBadge,
+      activeBadge: updatedBadge,
+      updatedAt,
+      user,
+      studentData: user,
+      message: `Vos accès et forfaits ont été mis à jour par l'administration : ${updatedBadge}`
+    };
+
+    broadcastRealtime("ACCOUNT_UPDATED", badgeEventPayload);
     broadcastRealtime("ADMIN_STUDENT_LIST_UPDATED", user);
-    broadcastRealtime("USER_UPDATED", user);
+    broadcastRealtime("USER_UPDATED", badgeEventPayload);
+    if (badgeChanged || previousBadge !== updatedBadge) {
+      broadcastRealtime("USER_BADGE_UPDATED", badgeEventPayload);
+      broadcastRealtime("ENTITLEMENT_SYNC", badgeEventPayload);
+    }
+
     res.json({ success: true, message: "Données de l'utilisateur ajustées.", msg: "Données de l'utilisateur ajustées.", user, data: user });
   });
 
   // Mutation API directe du badge élève par l'administrateur
-  app.all(["/api/admin/users/:studentId/badge", "/api/admin/students/:studentId/badge"], (req, res) => {
+  app.all(["/api/admin/users/:studentId/badge", "/api/admin/students/:studentId/badge", "/api/users/:studentId/badge"], (req, res) => {
     try {
       const { studentId } = req.params;
-      const newBadgeInput = req.body.activeBadge || req.body.newBadge || req.body.badge || req.body.status || req.body.activePlan;
+      const newBadgeInput = req.body.activeBadge ?? req.body.newBadge ?? req.body.badge ?? req.body.subscriptionTier ?? req.body.userCategory ?? req.body.activePlan;
       if (!newBadgeInput) {
         return res.status(400).json({ success: false, message: "Badge/Formule requise" });
       }
 
-      const newBadge = normalizeBadge(newBadgeInput);
+      const strictBadge = normalizeStrictBadgeDetailed(newBadgeInput);
+      if (!strictBadge.valid || !strictBadge.badge) {
+        return res.status(400).json({
+          success: false,
+          message: `Badge invalide "${String(newBadgeInput)}". Valeurs autorisées : ${CANONICAL_BADGES.join(", ")}`
+        });
+      }
+
+      const newBadge = strictBadge.badge;
       db = loadDb();
       const user = db.users.find(u => u.id === studentId || (u as any)._id === studentId || u.email?.toLowerCase() === studentId.toLowerCase());
 
@@ -4873,38 +5018,73 @@ async function startServer() {
         return res.status(404).json({ success: false, message: "Élève introuvable" });
       }
 
+      const previousBadge = resolveUserCanonicalBadge(user) || "FREEMIUM";
+      const preservedQuizProgress = (user as any).quizProgress;
+      const preservedProgressHistory = (user as any).progressHistory;
+      const preservedQuizHistory = user.quizHistory;
+      const preservedPurchaseHistory = user.purchaseHistory || (user as any).purchases;
+
       (user as any).activeBadge = newBadge;
       user.badge = newBadge as any;
       (user as any).statusBadge = newBadge;
-      user.status = newBadge as any;
+      (user as any).subscriptionBadge = newBadge;
       (user as any).offer = newBadge;
       user.userCategory = newBadge;
+      user.subscriptionType = newBadge as any;
       user.activePackages = [newBadge];
       user.packs = [newBadge];
       (user as any).accessState = `${newBadge} ACTIF`;
       (user as any).accessStatus = `${newBadge} ACTIF`;
       (user as any).subscriptionTier = newBadge;
       user.accountType = newBadge === "FREEMIUM" ? "freemium" : "premium";
+      if (newBadge === "FREEMIUM") {
+        user.subscriptionExpiresAt = undefined;
+      } else if (!user.subscriptionExpiresAt) {
+        const exp = new Date();
+        if (newBadge === "REVISION+") exp.setMonth(exp.getMonth() + 2);
+        else exp.setFullYear(exp.getFullYear() + 1);
+        user.subscriptionExpiresAt = exp.toISOString();
+      }
+      // Keep valid account status ('active' | 'pending' | 'disabled'), never overwrite with badge name
+      if (user.status !== "active" && user.status !== "pending" && user.status !== "disabled") {
+        user.status = "active";
+      }
 
       const b = BADGE_MAP_STYLES[newBadge] || BADGE_MAP_STYLES["FREEMIUM"];
       user.badgeLabel = newBadge;
       user.badgeStyle = b.style;
       user.tierBadge = newBadge;
-      (user as any).updatedAt = new Date().toISOString();
+
+      if (preservedQuizProgress !== undefined) (user as any).quizProgress = preservedQuizProgress;
+      if (preservedProgressHistory !== undefined) (user as any).progressHistory = preservedProgressHistory;
+      if (preservedQuizHistory !== undefined) user.quizHistory = preservedQuizHistory;
+      if (preservedPurchaseHistory !== undefined) user.purchaseHistory = preservedPurchaseHistory;
+
+      const updatedAt = new Date().toISOString();
+      (user as any).updatedAt = updatedAt;
 
       saveDb(db);
 
-      broadcastRealtime("ACCOUNT_UPDATED", {
+      const badgeEventPayload = {
         message: `Votre Formule & Badge ont été mis à jour par l'administration : ${newBadge}`,
         studentData: user,
         studentId: user.id,
+        userId: user.id,
+        id: user.id,
+        email: user.email,
+        previousBadge,
         newBadge,
         activeBadge: newBadge,
         badge: newBadge,
+        updatedAt,
         user
-      });
+      };
+
+      broadcastRealtime("ACCOUNT_UPDATED", badgeEventPayload);
       broadcastRealtime("ADMIN_STUDENT_LIST_UPDATED", user);
-      broadcastRealtime("USER_UPDATED", user);
+      broadcastRealtime("USER_UPDATED", badgeEventPayload);
+      broadcastRealtime("USER_BADGE_UPDATED", badgeEventPayload);
+      broadcastRealtime("ENTITLEMENT_SYNC", badgeEventPayload);
 
       return res.status(200).json({ success: true, message: "Badge mis à jour avec succès", user, data: user });
     } catch (error: any) {
@@ -4916,14 +5096,15 @@ async function startServer() {
   app.all(["/api/admin/students/:studentId", "/api/admin/users/:studentId"], (req, res) => {
     try {
       const { studentId } = req.params;
-      const { 
-        activePackages, 
-        accessStatus, 
-        status, 
+      const {
+        activePackages,
+        accessStatus,
+        status,
         accessKey,
         packs,
         userCategory,
         subscriptionType,
+        subscriptionTier,
         accountType,
         activePlan,
         activeBadge,
@@ -4937,21 +5118,24 @@ async function startServer() {
         return res.status(404).json({ success: false, message: "Élève non trouvé" });
       }
 
-      if (activePackages !== undefined && Array.isArray(activePackages)) {
-        const normalized = activePackages.map(p => normalizeBadge(p));
-        (user as any).activePackages = normalized.length > 0 ? normalized : ["FREEMIUM"];
-        user.packs = normalized.length > 0 ? normalized : ["FREEMIUM"];
-        
-        const weights: Record<string, number> = { 'FREEMIUM': 1, 'ESSENTIEL': 2, 'LIVE+': 3, 'REVISION+': 4, 'INTEGRAL': 5 };
-        const highest = normalized.reduce((top, current) => {
-          return (weights[current] || 1) > (weights[top] || 1) ? current : top;
-        }, 'FREEMIUM');
+      const previousBadge = resolveUserCanonicalBadge(user) || "FREEMIUM";
+      const preservedQuizProgress = (user as any).quizProgress;
+      const preservedProgressHistory = (user as any).progressHistory;
+      const preservedQuizHistory = user.quizHistory;
+      const preservedPurchaseHistory = user.purchaseHistory || (user as any).purchases;
 
+      if (activePackages !== undefined && Array.isArray(activePackages)) {
+        const normalized = normalizeBadgeList(activePackages);
+        const resolvedList = normalized.length > 0 ? normalized : ["FREEMIUM"];
+        (user as any).activePackages = resolvedList;
+        user.packs = resolvedList;
+
+        const highest = resolvedList[0];
         user.userCategory = highest as any;
-        user.status = highest as any;
         (user as any).activeBadge = highest;
         (user as any).badge = highest;
         (user as any).statusBadge = highest;
+        (user as any).subscriptionBadge = highest;
         (user as any).offer = highest;
         (user as any).subscriptionTier = highest;
         (user as any).accessState = `${highest} ACTIF`;
@@ -4962,32 +5146,40 @@ async function startServer() {
         user.badgeStyle = b.style;
         user.tierBadge = highest;
       } else if (packs !== undefined && Array.isArray(packs)) {
-        const normalized = packs.map(p => normalizeBadge(p));
-        user.packs = normalized.length > 0 ? normalized : ["FREEMIUM"];
-        (user as any).activePackages = normalized.length > 0 ? normalized : ["FREEMIUM"];
+        const normalized = normalizeBadgeList(packs);
+        const resolvedList = normalized.length > 0 ? normalized : ["FREEMIUM"];
+        user.packs = resolvedList;
+        (user as any).activePackages = resolvedList;
       }
 
       if (accessStatus !== undefined) {
         (user as any).accessStatus = accessStatus;
         (user as any).accessState = accessStatus;
       }
-      if (status !== undefined) {
+      if (status === "active" || status === "pending" || status === "disabled") {
         user.status = status;
-        (user as any).accessState = status;
       }
       if (accessKey !== undefined) {
         (user as any).accessKey = accessKey;
         (user as any).access_key = accessKey;
       }
 
-      if (subscriptionType !== undefined || userCategory !== undefined || activePlan !== undefined || activeBadge !== undefined || badge !== undefined) {
-        const rawInput = subscriptionType !== undefined ? subscriptionType : (userCategory !== undefined ? userCategory : (activePlan !== undefined ? activePlan : (activeBadge || badge)));
-        const categoryKey = normalizeBadge(rawInput);
+      if (subscriptionType !== undefined || subscriptionTier !== undefined || userCategory !== undefined || activePlan !== undefined || activeBadge !== undefined || badge !== undefined) {
+        const rawInput = activeBadge ?? badge ?? subscriptionTier ?? subscriptionType ?? userCategory ?? activePlan;
+        const strictBadge = normalizeStrictBadgeDetailed(rawInput);
+        if (!strictBadge.valid || !strictBadge.badge) {
+          return res.status(400).json({
+            success: false,
+            message: `Badge invalide "${String(rawInput)}". Valeurs autorisées : ${CANONICAL_BADGES.join(", ")}`
+          });
+        }
+        const categoryKey = strictBadge.badge;
         user.userCategory = categoryKey;
         user.subscriptionType = categoryKey as any;
         user.activeBadge = categoryKey;
         user.badge = categoryKey;
         (user as any).statusBadge = categoryKey;
+        (user as any).subscriptionBadge = categoryKey;
         (user as any).offer = categoryKey;
         (user as any).subscriptionTier = categoryKey;
         user.activePackages = [categoryKey];
@@ -5034,18 +5226,43 @@ async function startServer() {
         user.address = req.body.address;
       }
 
-      (user as any).updatedAt = new Date().toISOString();
+      if (user.status !== "active" && user.status !== "pending" && user.status !== "disabled") {
+        user.status = "active";
+      }
+      if (preservedQuizProgress !== undefined) (user as any).quizProgress = preservedQuizProgress;
+      if (preservedProgressHistory !== undefined) (user as any).progressHistory = preservedProgressHistory;
+      if (preservedQuizHistory !== undefined) user.quizHistory = preservedQuizHistory;
+      if (preservedPurchaseHistory !== undefined) user.purchaseHistory = preservedPurchaseHistory;
+
+      const updatedBadge = resolveUserCanonicalBadge(user) || "FREEMIUM";
+      const updatedAt = new Date().toISOString();
+      (user as any).updatedAt = updatedAt;
 
       saveDb(db);
 
-      // 📡 Notification Temps Réel via WebSockets au tableau de bord élève
-      broadcastRealtime("ACCOUNT_UPDATED", {
+      const badgeEventPayload = {
         message: "Vos accès et forfaits ont été mis à jour par l'administration.",
         studentData: user,
-        studentId: user.id
-      });
+        studentId: user.id,
+        userId: user.id,
+        id: user.id,
+        email: user.email,
+        previousBadge,
+        newBadge: updatedBadge,
+        badge: updatedBadge,
+        activeBadge: updatedBadge,
+        updatedAt,
+        user
+      };
+
+      // 📡 Notification Temps Réel via WebSockets au tableau de bord élève
+      broadcastRealtime("ACCOUNT_UPDATED", badgeEventPayload);
       broadcastRealtime("ADMIN_STUDENT_LIST_UPDATED", user);
-      broadcastRealtime("USER_UPDATED", user);
+      broadcastRealtime("USER_UPDATED", badgeEventPayload);
+      if (previousBadge !== updatedBadge || activeBadge !== undefined || badge !== undefined || subscriptionType !== undefined || subscriptionTier !== undefined || activePackages !== undefined) {
+        broadcastRealtime("USER_BADGE_UPDATED", badgeEventPayload);
+        broadcastRealtime("ENTITLEMENT_SYNC", badgeEventPayload);
+      }
 
       return res.status(200).json({
         success: true,
@@ -8722,6 +8939,19 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
     };
   }
 
+  function applyBadgeEntitlementToDoc(doc: any, ctx: ReturnType<typeof resolveStudentContextFromRequest>) {
+    if (!doc) return doc;
+    const allowedBadges = extractCanonicalDocBadges(doc);
+    if (ctx.isStaff) {
+      return { ...doc, allowedBadges, allowedTiers: allowedBadges, targetTiers: allowedBadges, isLocked: false };
+    }
+    const unlocked = hasBadgeAccess(ctx.studentBadge, allowedBadges);
+    if (!unlocked) {
+      return redactLockedDocument({ ...doc, allowedBadges, allowedTiers: allowedBadges, targetTiers: allowedBadges });
+    }
+    return { ...doc, allowedBadges, allowedTiers: allowedBadges, targetTiers: allowedBadges, isLocked: false };
+  }
+
   // Retrieve Courses with strict multi-criteria academic isolation and subscription plan access control
   app.get(["/api/courses", "/api/admin/courses"], (req, res) => {
     db = loadDb();
@@ -8748,7 +8978,8 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
             explicitSectionFilter: reqSection || undefined
           })
         )
-        .sort(compareServerFifoAscending);
+        .sort(compareServerFifoAscending)
+        .map(c => applyBadgeEntitlementToDoc(c, ctx));
       return res.json(filtered);
     }
 
@@ -8758,7 +8989,19 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
   // Get PDF document for inline reading or download
   app.get("/api/courses/pdf/:id", async (req, res) => {
     db = loadDb();
+    const ctx = resolveStudentContextFromRequest(req, db);
     let course: any = (db.courses || []).find(c => String(c.id) === String(req.params.id) || String((c as any)._id) === String(req.params.id));
+    if (course && !ctx.isStaff) {
+      const allowedBadges = extractCanonicalDocBadges(course);
+      if (!hasBadgeAccess(ctx.studentBadge, allowedBadges) || !doesDocumentMatchStudentCriteria(course, ctx)) {
+        return res.status(403).json({
+          success: false,
+          error: "Accès refusé (403) : votre badge ne donne pas accès à ce document.",
+          requiredBadges: allowedBadges,
+          userBadge: ctx.studentBadge
+        });
+      }
+    }
     if (!course) {
       const STATIC_COURSES: Record<string, { attachmentName: string, videoUrl: string }> = {
         // Courses
@@ -8927,8 +9170,14 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
     if (!course) {
       return res.status(404).json({ error: "Code source introuvable" });
     }
-    if (!ctx.isStaff && !doesDocumentMatchStudentCriteria(course, ctx)) {
-      return res.status(403).json({ error: "Accès refusé. Badge ou critères académiques insuffisants." });
+    const allowedCodeBadges = extractCanonicalDocBadges(course);
+    if (!ctx.isStaff && (!hasBadgeAccess(ctx.studentBadge, allowedCodeBadges) || !doesDocumentMatchStudentCriteria(course, ctx))) {
+      return res.status(403).json({
+        success: false,
+        error: "Accès refusé (403). Badge ou critères académiques insuffisants.",
+        requiredBadges: allowedCodeBadges,
+        userBadge: ctx.studentBadge
+      });
     }
     const media = resolveServerDocumentMedia(course);
     let resolvedCode = String(course.solutionCode || course.textContent || "");
@@ -8991,10 +9240,9 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
 
       const allQuizzes = db.interactiveQuizzes || [];
       const processedQuizzes = allQuizzes.map(quiz => {
-        const minBadge = resolveCanonicalMinBadge(quiz);
-        const minQuizRank = USER_RANK[minBadge] ?? 0;
-        const normalizedAllowed = Array.from(new Set(RANK_TO_CANONICAL_BADGE.slice(minQuizRank)));
-        const isAccessible = ctx.isStaff || ctx.studentRank >= minQuizRank;
+        const normalizedAllowed = extractCanonicalDocBadges(quiz);
+        const minBadge = normalizedAllowed[0] || resolveCanonicalMinBadge(quiz);
+        const isAccessible = ctx.isStaff || hasBadgeAccess(ctx.studentBadge, normalizedAllowed);
 
         const qRawGrades = (quiz as any).target?.gradeLevels && Array.isArray((quiz as any).target.gradeLevels) && (quiz as any).target.gradeLevels.length > 0
           ? (quiz as any).target.gradeLevels
@@ -9150,7 +9398,8 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
             trimester: targetTrimester || undefined
           })
         )
-        .sort(compareServerFifoAscending);
+        .sort(compareServerFifoAscending)
+        .map(doc => applyBadgeEntitlementToDoc(doc, ctx));
 
       res.json(filteredDevoirs);
     } catch (error) {
@@ -9174,7 +9423,8 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
             trimester: targetTrimester || undefined
           })
         )
-        .sort(compareServerFifoAscending);
+        .sort(compareServerFifoAscending)
+        .map((doc: any) => applyBadgeEntitlementToDoc(doc, ctx));
 
       return res.status(200).json(Array.isArray(finalCorrections) ? finalCorrections : []);
     } catch (err: any) {
@@ -9208,12 +9458,12 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
         .map((doc: any) => {
           const catNorm = (doc.category || doc.contentType || 'Fiches & cours').toString();
           const periodNorm = doc.trimestre || doc.trimester || doc.academicPeriod || '1er Trimestre';
-          const badgesList = (doc.allowedBadges || doc.allowedTiers || [doc.isPremium ? 'ESSENTIEL' : 'FREEMIUM']).map((b: string) => normalizeBadge(b));
+          const badgesList = extractCanonicalDocBadges(doc);
           const badgeNorm = badgesList[0] || (doc.isPremium ? 'ESSENTIEL' : 'FREEMIUM');
           const subMenuNorm = doc.module || doc.chapterTitle || doc.chapter || doc.subMenu || 'Général';
           const fileUrlNorm = doc.fileUrl || doc.videoUrl || (doc.attachmentName ? `/uploads/${doc.attachmentName}` : '');
 
-          return {
+          return applyBadgeEntitlementToDoc({
             ...doc,
             _id: doc.id,
             id: doc.id,
@@ -9231,7 +9481,7 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
             isPublished: true,
             isInternalAdminOnly: false,
             createdAt: doc.metadata?.uploadedAt || doc.createdAt || new Date().toISOString()
-          };
+          }, ctx);
         })
         .sort(compareServerFifoAscending);
 
@@ -9261,13 +9511,13 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
             trimester: selectedTrimester || undefined
           })
         )
-        .map((doc: any) => ({
+        .map((doc: any) => applyBadgeEntitlementToDoc({
           ...doc,
           _id: doc.id,
           sourceModule: doc.sourceModule || 'GESTION_DOCUMENTS',
           isPublished: true,
           isInternalAdminOnly: false
-        }))
+        }, ctx))
         .sort(compareServerFifoAscending);
 
       return res.status(200).json({
@@ -9314,7 +9564,8 @@ function toYoutubeEmbedUrl(inputUrl: string): string {
               trimester: reqTrim || undefined
             })
           )
-          .sort(compareServerFifoAscending);
+          .sort(compareServerFifoAscending)
+          .map(c => applyBadgeEntitlementToDoc(c, ctx));
         return res.json(filtered);
       }
       res.json([...allCourses].sort(compareServerFifoAscending));

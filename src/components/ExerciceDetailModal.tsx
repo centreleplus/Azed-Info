@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { X, Lock, BookOpen, Code, FileText, Clock, Image as ImageIcon, PlayCircle } from "lucide-react";
 import PythonCodeViewer from "./PythonCodeViewer";
 import { getFileAccessUrl, handleViewDocument, resolveDocumentMediaInfo } from "../utils/documentAccess";
+import { extractCanonicalDocBadges, hasBadgeAccess, resolveUserCanonicalBadge } from "../utils/badgePolicy";
+import { getActiveUserSynced } from "./AuthContext";
 
 export interface ExerciseItem {
   id: string;
@@ -48,6 +50,7 @@ interface ExerciceDetailModalProps {
   onClose: () => void;
   isPremiumUser?: boolean;
   userRole?: string;
+  userBadge?: string;
   onGoToShop?: () => void;
 }
 
@@ -56,9 +59,13 @@ export default function ExerciceDetailModal({
   onClose,
   isPremiumUser = false,
   userRole = "student",
+  userBadge,
   onGoToShop
 }: ExerciceDetailModalProps) {
   const [showPythonViewer, setShowPythonViewer] = useState(false);
+  const effectiveUserBadge = userBadge || resolveUserCanonicalBadge(getActiveUserSynced()) || (isPremiumUser ? "ESSENTIEL" : "FREEMIUM");
+  const docBadges = extractCanonicalDocBadges(exercise);
+  const isLocked = userRole === "student" && (Boolean((exercise as any).isLocked) || !hasBadgeAccess(effectiveUserBadge, docBadges));
 
   const isTechnicalFilename = (str?: string | null): boolean => {
     if (!str) return true;
@@ -144,18 +151,18 @@ export default function ExerciceDetailModal({
           </button>
         </div>
 
-        {/* Premium Lock Guard */}
-        {exercise.isPremium && !isPremiumUser && userRole === "student" ? (
-          <div className="bg-amber-50 border border-amber-200 p-5 rounded-2xl text-center space-y-4 pt-6">
-            <div className="w-12 h-12 rounded-full bg-amber-100 flex items-center justify-center mx-auto text-amber-500 animate-pulse">
+        {/* Badge Lock Guard */}
+        {isLocked ? (
+          <div className="bg-rose-50 border border-rose-200 p-5 rounded-2xl text-center space-y-4 pt-6">
+            <div className="w-12 h-12 rounded-full bg-rose-100 flex items-center justify-center mx-auto text-rose-600 animate-pulse">
               <Lock size={20} />
             </div>
             <div className="space-y-1">
-              <h4 className="text-xs font-bold text-amber-800 uppercase tracking-wider">
-                Ressource Pédagogique Premium ⭐
+              <h4 className="text-xs font-bold text-rose-800 uppercase tracking-wider">
+                Accès réservé : {docBadges.join(" / ")}
               </h4>
               <p className="text-[11px] text-gray-500 leading-relaxed">
-                Ce contenu d'apprentissage complet avec correction et code source est exclusivement réservé aux abonnés Premium.
+                Ce contenu pédagogique est réservé aux élèves disposant de l'un des badges suivants : {docBadges.join(", ")}.
               </p>
             </div>
             <div className="pt-2 flex gap-2">
@@ -170,9 +177,9 @@ export default function ExerciceDetailModal({
                   onClose();
                   onGoToShop?.();
                 }}
-                className="flex-1 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-[11px] font-bold cursor-pointer transition-all shadow-xs"
+                className="flex-1 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[11px] font-bold cursor-pointer transition-all shadow-xs"
               >
-                Devenir Premium
+                Voir les offres
               </button>
             </div>
           </div>

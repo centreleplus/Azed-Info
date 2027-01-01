@@ -2,6 +2,9 @@ import React from "react";
 import { Lock, FileText, Code, BookOpen, Video, Image as ImageIcon } from "lucide-react";
 import { ExerciseItem } from "./ExerciceDetailModal";
 import { getFileAccessUrl, handleViewDocument, resolveDocumentMediaInfo } from "../utils/documentAccess";
+import { extractCanonicalDocBadges, hasBadgeAccess, resolveUserCanonicalBadge } from "../utils/badgePolicy";
+import { getActiveUserSynced } from "./AuthContext";
+import { BADGE_COLORS } from "../constants/packages";
 
 interface ResourceCardProps {
   key?: string;
@@ -10,6 +13,7 @@ interface ResourceCardProps {
   onOpenResource: (item: ExerciseItem) => void;
   isPremiumUser?: boolean;
   userRole?: string;
+  userBadge?: string;
   onGoToShop?: () => void;
 }
 
@@ -19,9 +23,13 @@ export default function ResourceCard({
   onOpenResource,
   isPremiumUser = false,
   userRole = "student",
+  userBadge,
   onGoToShop
 }: ResourceCardProps) {
-  const fileUrl = getFileAccessUrl(item);
+  const effectiveUserBadge = userBadge || resolveUserCanonicalBadge(getActiveUserSynced()) || (isPremiumUser ? "ESSENTIEL" : "FREEMIUM");
+  const docBadges = extractCanonicalDocBadges(item);
+  const isLocked = userRole === "student" && (Boolean((item as any).isLocked) || !hasBadgeAccess(effectiveUserBadge, docBadges));
+  const fileUrl = isLocked ? "" : getFileAccessUrl(item);
   const mediaInfo = resolveDocumentMediaInfo(item);
 
   const ext = mediaInfo.extension || "pdf";
@@ -129,12 +137,16 @@ export default function ResourceCard({
             </span>
           )}
 
-          {item.isPremium && (
-            <span className="text-[9px] font-black bg-amber-500 text-white px-2 py-0.5 rounded-full flex items-center gap-0.5 shadow-xs">
-              <Lock size={8} />
-              <span>PREMIUM</span>
+          {docBadges.map((badge) => (
+            <span
+              key={badge}
+              className={`text-[9px] font-black px-2 py-0.5 rounded-full uppercase ${
+                BADGE_COLORS[badge] || "bg-slate-100 text-slate-800 border border-slate-200"
+              }`}
+            >
+              {badge}
             </span>
-          )}
+          ))}
         </div>
       </div>
 
@@ -168,16 +180,16 @@ export default function ResourceCard({
             Détails
           </button>
 
-          {item.isPremium && !isPremiumUser && userRole === "student" ? (
+          {isLocked ? (
             <button
               onClick={() => {
                 if (onGoToShop) {
                   onGoToShop();
                 } else {
-                  alert("Abonnez-vous à la formule Premium pour accéder à cette ressource.");
+                  alert(`Accès réservé aux formules : ${docBadges.join(", ")}.`);
                 }
               }}
-              className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all shadow-xs"
+              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-all shadow-xs"
             >
               <Lock size={10} />
               <span>Débloquer</span>

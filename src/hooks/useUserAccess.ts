@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useRealtimeSync } from '../lib/useRealtimeSync';
+import { extractCanonicalDocBadges, hasBadgeAccess, resolveUserCanonicalBadge } from '../utils/badgePolicy';
 
 export function canAccessContent(user: any, content: any): boolean {
   if (!user) return false;
   if (user.isBlocked || user.status === 'disabled' || user.status === 'Bloqué') return false;
+
+  const role = String(user.role || 'student').toLowerCase();
+  if (role === 'admin' || role === 'agent') return true;
+  if (content?.isLocked === true) return false;
 
   // 1. Verify academic level / grade and section / branch
   const userLevel = (user.academicLevel || user.grade || user.level || '').toLowerCase().trim();
@@ -29,22 +34,10 @@ export function canAccessContent(user: any, content: any): boolean {
 
   if (!levelMatch || !sectionMatch) return false;
 
-  // 2. Verify plan or specific license / activeLicenses
-  const plan = String(user.plan || user.userCategory || user.subscriptionType || user.accountType || 'FREEMIUM').toUpperCase();
-  if (plan.includes('PREMIUM') || plan.includes('ESSENTIEL') || plan.includes('ANNUEL')) return true;
-
-  if (content.isPremium === false || content.accessStatus === 'FREEMIUM' || content.isFreemium === true) return true;
-
-  const activeLicenses = user.activeLicenses || user.accessibleModules || user.packs || [];
-  if (Array.isArray(activeLicenses)) {
-    if (activeLicenses.includes('full_access') || activeLicenses.includes('freemium_access')) return true;
-    const cat = String(content.category || content.contentType || content.moduleId || '').toLowerCase();
-    if (cat && activeLicenses.some((lic: string) => String(lic).toLowerCase().includes(cat) || cat.includes(String(lic).toLowerCase()))) {
-      return true;
-    }
-  }
-
-  return false;
+  // 2. Verify strict canonical set-membership badge entitlement
+  const userBadge = resolveUserCanonicalBadge(user);
+  const docBadges = extractCanonicalDocBadges(content);
+  return hasBadgeAccess(userBadge, docBadges);
 }
 
 export const useUserAccess = (initialUser?: any) => {
@@ -65,14 +58,18 @@ export const useUserAccess = (initialUser?: any) => {
   }, [initialUser]);
 
   useRealtimeSync((msg) => {
+    const rawType = String(msg?.type || '').toUpperCase();
     if (
-      msg.type === 'PROFILE_UPDATED_BY_ADMIN' ||
-      msg.type === 'ACCOUNT_UPDATED' ||
-      msg.type === 'USER_UPDATED' ||
-      msg.type === 'ADMIN_REFRESH_USERS_LIST'
+      rawType === 'USER_BADGE_UPDATED' ||
+      rawType === 'ENTITLEMENT_SYNC' ||
+      rawType === 'PROFILE_UPDATED_BY_ADMIN' ||
+      rawType === 'ACCOUNT_UPDATED' ||
+      rawType === 'USER_UPDATED' ||
+      rawType === 'ADMIN_STUDENT_LIST_UPDATED' ||
+      rawType === 'ADMIN_REFRESH_USERS_LIST'
     ) {
       const updated = msg.userProfile || msg.studentData || msg.user || msg.payload;
-      if (updated && user && (updated.id === user.id || updated._id === user._id || updated.email?.toLowerCase() === user.email?.toLowerCase())) {
+      if (updated && user && (updated.id === user.id || updated._id === user._id || updated.userId === user.id || updated.email?.toLowerCase() === user.email?.toLowerCase())) {
         const merged = { ...user, ...updated };
         setUser(merged);
         try {

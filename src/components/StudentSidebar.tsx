@@ -24,6 +24,7 @@ import { UniversalBadge } from './UniversalBadge';
 import { StudentBadgeView } from './StudentBadgeView';
 import { normalizePackName } from '../constants/packages';
 import { normalizeBadge, OfficialBadge } from '../constants/badges';
+import { resolveUserCanonicalBadge } from '../utils/badgePolicy';
 
 export interface StudentSidebarProps {
   currentTab?: string;
@@ -43,15 +44,7 @@ export interface StudentSidebarProps {
 
 const extractBadge = (u: any, fallbackProp1?: string, fallbackProp2?: string): OfficialBadge => {
   if (u) {
-    if (u.badge) return normalizeBadge(u.badge);
-    if (u.activeBadge) return normalizeBadge(u.activeBadge);
-    if (u.activePackage) return normalizeBadge(u.activePackage);
-    if (u.subscriptionTier) return normalizeBadge(u.subscriptionTier);
-    if (u.statusBadge) return normalizeBadge(u.statusBadge);
-    if (u.userCategory) return normalizeBadge(u.userCategory);
-    if (u.status) return normalizeBadge(u.status);
-    if (u.activePackages && u.activePackages[0]) return normalizeBadge(u.activePackages[0]);
-    if (u.packs && u.packs[0]) return normalizeBadge(u.packs[0]);
+    return resolveUserCanonicalBadge(u);
   }
   if (fallbackProp1) return normalizeBadge(fallbackProp1);
   if (fallbackProp2) return normalizeBadge(fallbackProp2);
@@ -86,20 +79,43 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
 
   useEffect(() => {
     const handleSync = (e: any) => {
-      const newBadge = e.detail?.badge || e.detail?.newBadge || e.detail?.subscriptionTier;
+      const raw = e?.detail;
+      if (!raw) return;
+      const detail = raw?.payload || raw?.user || raw?.studentData || raw;
+      const targetId = detail?.userId || detail?.id || detail?._id;
+      const targetEmail = String(detail?.email || '').toLowerCase().trim();
+      const curId = user?.id || (user as any)?._id;
+      const curEmail = String(user?.email || '').toLowerCase().trim();
+      if (user && (targetId || targetEmail)) {
+        const matchId = targetId && (curId === targetId || curEmail === String(targetId).toLowerCase().trim());
+        const matchEmail = targetEmail && curEmail === targetEmail;
+        if (!matchId && !matchEmail) return;
+      }
+      const newBadge = detail?.activeBadge || detail?.badge || detail?.newBadge || detail?.subscriptionTier || detail?.userCategory;
       if (newBadge) {
         setLocalBadge(normalizeBadge(newBadge));
+      }
+    };
+    const handleRealtime = (e: any) => {
+      const msg = e?.detail;
+      const t = String(msg?.type || '').toUpperCase();
+      if (t === 'USER_BADGE_UPDATED' || t === 'ENTITLEMENT_SYNC' || t === 'ACCOUNT_UPDATED' || t === 'USER_UPDATED') {
+        handleSync({ detail: msg });
       }
     };
     window.addEventListener(ZED_USER_DATA_SYNCED_EVENT as any, handleSync);
     window.addEventListener(ZED_BADGE_EVENT as any, handleSync);
     window.addEventListener(ZED_BADGE_SYNC_EVENT as any, handleSync);
+    window.addEventListener('user-badge-updated' as any, handleSync);
+    window.addEventListener('realtime-event' as any, handleRealtime);
     return () => {
       window.removeEventListener(ZED_USER_DATA_SYNCED_EVENT as any, handleSync);
       window.removeEventListener(ZED_BADGE_EVENT as any, handleSync);
       window.removeEventListener(ZED_BADGE_SYNC_EVENT as any, handleSync);
+      window.removeEventListener('user-badge-updated' as any, handleSync);
+      window.removeEventListener('realtime-event' as any, handleRealtime);
     };
-  }, []);
+  }, [user]);
 
   const {
     mediaItems,
@@ -187,7 +203,7 @@ export const StudentSidebar: React.FC<StudentSidebarProps> = ({
                 {studentName || "A-Zed Sciences"}
               </span>
             </div>
-            <StudentBadgeView badge={user?.badge || localBadge || activePack || 'FREEMIUM'} />
+            <StudentBadgeView badge={user ? resolveUserCanonicalBadge(user) : (localBadge || activePack || 'FREEMIUM')} />
           </div>
 
           {/* Section 1 : Apprentissage & Révisions */}

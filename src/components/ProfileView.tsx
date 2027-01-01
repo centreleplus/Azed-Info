@@ -178,9 +178,11 @@ export default function ProfileView({
 
   useEffect(() => {
     const handleSync = (e: any) => {
-      const detail = e.detail;
-      if (!detail || !setCurrentUser) return;
-      const newBadge = detail.badge || detail.newBadge || detail.subscriptionTier;
+      const raw = e?.detail;
+      if (!raw || !setCurrentUser) return;
+      const detail = raw?.payload || raw?.user || raw?.studentData || raw;
+      const rawBadge = detail.activeBadge || detail.badge || detail.newBadge || detail.subscriptionTier || detail.userCategory;
+      const newBadge = rawBadge ? normalizeBadge(rawBadge) : undefined;
       const newGrade = detail.grade || detail.level || detail.academicLevel || detail.niveau;
       const newSection = detail.section || detail.stream || detail.filiere;
       const newGroup = detail.groupe_etude ?? detail.studyGroup;
@@ -188,7 +190,12 @@ export default function ProfileView({
 
       setCurrentUser((prev) => {
         if (!prev) return prev;
-        if (detail.id && prev.id && detail.id !== prev.id && detail.userId !== prev.id) {
+        const targetId = detail.id || detail.userId || detail._id;
+        const targetEmail = String(detail.email || "").toLowerCase().trim();
+        const prevEmail = String(prev.email || "").toLowerCase().trim();
+        if (targetId && prev.id && targetId !== prev.id) {
+          if (!targetEmail || targetEmail !== prevEmail) return prev;
+        } else if (!targetId && targetEmail && targetEmail !== prevEmail) {
           return prev;
         }
         return {
@@ -200,25 +207,49 @@ export default function ProfileView({
           ...(newBadge
             ? {
                 badge: newBadge,
+                activeBadge: newBadge,
+                statusBadge: newBadge,
+                subscriptionBadge: newBadge,
+                pack: newBadge,
                 subscriptionTier: newBadge,
+                subscriptionType: newBadge,
                 offer: newBadge,
                 userCategory: newBadge,
+                badgeLabel: newBadge,
+                tier: newBadge,
+                tierCategory: newBadge,
+                tierBadge: newBadge,
                 activePackages: [newBadge],
-                packs: [newBadge]
+                packs: [newBadge],
+                accountType: newBadge === "FREEMIUM" ? "freemium" : "premium",
+                isPremium: newBadge !== "FREEMIUM",
+                plan: newBadge === "FREEMIUM" ? "FREEMIUM" : "PREMIUM"
               }
             : {})
         };
       });
     };
 
+    const handleRealtime = (e: any) => {
+      const msg = e?.detail;
+      const t = String(msg?.type || "").toUpperCase();
+      if (t === "USER_BADGE_UPDATED" || t === "ENTITLEMENT_SYNC" || t === "ACCOUNT_UPDATED" || t === "USER_UPDATED") {
+        handleSync({ detail: msg });
+      }
+    };
+
     window.addEventListener(ZED_BADGE_SYNC_EVENT as any, handleSync);
     window.addEventListener(ZED_USER_DATA_SYNCED_EVENT as any, handleSync);
     window.addEventListener(ZED_BADGE_EVENT as any, handleSync);
+    window.addEventListener("user-badge-updated" as any, handleSync);
+    window.addEventListener("realtime-event" as any, handleRealtime);
 
     return () => {
       window.removeEventListener(ZED_BADGE_SYNC_EVENT as any, handleSync);
       window.removeEventListener(ZED_USER_DATA_SYNCED_EVENT as any, handleSync);
       window.removeEventListener(ZED_BADGE_EVENT as any, handleSync);
+      window.removeEventListener("user-badge-updated" as any, handleSync);
+      window.removeEventListener("realtime-event" as any, handleRealtime);
     };
   }, [setCurrentUser]);
 

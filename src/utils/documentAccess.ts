@@ -11,6 +11,11 @@ import {
 } from "../types";
 import { hasAccess, normalizeBadgeName, isUserAuthorized } from "../config/badges";
 import {
+  resolveUserCanonicalBadge,
+  extractCanonicalDocBadges,
+  hasBadgeAccess
+} from "./badgePolicy";
+import {
   filterDocuments,
   compareFifoAscending,
   normalize,
@@ -88,24 +93,7 @@ export function normalizeTier(val: any): PackType {
  */
 export function getStudentActiveTier(user: any): SubscriptionTier {
   if (!user) return "FREEMIUM";
-
-  if (user.activeBadge) return normalizeSubscriptionTier(normalizeBadgeName(user.activeBadge));
-  if (user.badge) return normalizeSubscriptionTier(normalizeBadgeName(user.badge));
-  if (user.subscriptionTier) return normalizeSubscriptionTier(normalizeBadgeName(user.subscriptionTier));
-
-  if (Array.isArray(user.activePackages) && user.activePackages.length > 0) {
-    return normalizeSubscriptionTier(normalizeBadgeName(user.activePackages[0]));
-  }
-  if (Array.isArray(user.packs) && user.packs.length > 0) {
-    return normalizeSubscriptionTier(normalizeBadgeName(user.packs[0]));
-  }
-
-  const candidate = user.userCategory || user.tier || user.tierCategory || user.badgeLabel || user.status || user.subscriptionPlan || user.forfait;
-  if (candidate) {
-    return normalizeSubscriptionTier(normalizeBadgeName(candidate));
-  }
-
-  return "FREEMIUM";
+  return resolveUserCanonicalBadge(user) as SubscriptionTier;
 }
 
 /**
@@ -922,8 +910,18 @@ export function openOrDownloadPdfDocument(
  * Checks student access using direct userTier and docAllowedTiers array.
  */
 export const canStudentAccess = (userTier: string, docAllowedTiers: string[]): boolean => {
-  return isUserAuthorized(userTier, docAllowedTiers);
+  return hasBadgeAccess(userTier, docAllowedTiers);
 };
+
+export function isDocumentUnlockedForUser(doc: any, user: any): boolean {
+  if (!doc) return false;
+  const role = String(user?.role || "student").toLowerCase();
+  if (role === "admin" || role === "agent") return true;
+  if (doc.isLocked === true) return false;
+  const userBadge = resolveUserCanonicalBadge(user);
+  const allowed = extractCanonicalDocBadges(doc);
+  return hasBadgeAccess(userBadge, allowed);
+}
 
 /**
  * Filter an array of documents strictly against the student's active plan and profile in FIFO order.

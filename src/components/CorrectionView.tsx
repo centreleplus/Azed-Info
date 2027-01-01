@@ -25,6 +25,8 @@ import { getStudentSessionCache, clearStudentSessionCache, getFileAccessUrl, han
 import { filterDocuments, compareFifoAscending, formatPeriodDisplayLabel, normalize, normalizeBadgeKey, BADGE_HIERARCHY_RANK } from "../utils/documentFilter";
 import { getMediaType } from "../lib/buttonUtils";
 import { getActiveUserSynced } from "./AuthContext";
+import { extractCanonicalDocBadges, hasBadgeAccess } from "../utils/badgePolicy";
+import { BADGE_COLORS } from "../constants/packages";
 import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 export { filterDocuments, compareFifoAscending };
@@ -273,7 +275,12 @@ export default function CorrectionView({
       rawType === "SYNC_NEW_DOCUMENT" ||
       rawType === "NEW_DOCUMENT_PUBLISHED" ||
       rawType === "DOCUMENT_UPDATED_GLOBAL" ||
-      rawType === "COURSES_UPDATED"
+      rawType === "COURSES_UPDATED" ||
+      rawType === "USER_BADGE_UPDATED" ||
+      rawType === "ENTITLEMENT_SYNC" ||
+      rawType === "ACCOUNT_UPDATED" ||
+      rawType === "USER_UPDATED" ||
+      rawType === "ADMIN_STUDENT_LIST_UPDATED"
     ) {
       clearStudentSessionCache();
       cachedExercisesRef.current = null;
@@ -362,12 +369,16 @@ export default function CorrectionView({
     const handleRealtimeEvent = (e: Event) => {
       const msg = (e as CustomEvent)?.detail;
       if (!msg || typeof msg !== "object") return;
-      const t = String(msg.type || "");
+      const t = String(msg.type || "").toUpperCase();
       if (
         t.includes("DOC") ||
         t.includes("COURSE") ||
         t === "SYNC_NEW_DOCUMENT" ||
-        t === "NEW_DOCUMENT_PUBLISHED"
+        t === "NEW_DOCUMENT_PUBLISHED" ||
+        t === "USER_BADGE_UPDATED" ||
+        t === "ENTITLEMENT_SYNC" ||
+        t === "ACCOUNT_UPDATED" ||
+        t === "USER_UPDATED"
       ) {
         scheduleFetch();
       }
@@ -379,6 +390,10 @@ export default function CorrectionView({
     window.addEventListener("documents-updated", scheduleFetch);
     window.addEventListener("admin-document-created", scheduleFetch);
     window.addEventListener("admin-content-updated", scheduleFetch);
+    window.addEventListener("user-badge-updated", scheduleFetch);
+    window.addEventListener("zed_badge_updated", scheduleFetch);
+    window.addEventListener("zed_badge_sync_event", scheduleFetch);
+    window.addEventListener("zed_user_data_synced", scheduleFetch);
     window.addEventListener("realtime-event", handleRealtimeEvent);
 
     let bc: BroadcastChannel | null = null;
@@ -396,6 +411,10 @@ export default function CorrectionView({
       window.removeEventListener("documents-updated", scheduleFetch);
       window.removeEventListener("admin-document-created", scheduleFetch);
       window.removeEventListener("admin-content-updated", scheduleFetch);
+      window.removeEventListener("user-badge-updated", scheduleFetch);
+      window.removeEventListener("zed_badge_updated", scheduleFetch);
+      window.removeEventListener("zed_badge_sync_event", scheduleFetch);
+      window.removeEventListener("zed_user_data_synced", scheduleFetch);
       window.removeEventListener("realtime-event", handleRealtimeEvent);
       if (bc) {
         try { bc.close(); } catch (e) {}
@@ -581,7 +600,8 @@ export default function CorrectionView({
         <>
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {paginatedExercises.map((exercise) => {
-            const isLocked = false;
+            const docBadges = extractCanonicalDocBadges(exercise);
+            const isLocked = isStudent && (Boolean((exercise as any).isLocked) || !hasBadgeAccess(userBadge, docBadges));
             return (
               <div
                 key={exercise.id}
@@ -607,13 +627,26 @@ export default function CorrectionView({
                     >
                       {exercise.title}
                     </h3>
+
+                    <div className="pt-2 flex flex-wrap gap-1.5 min-h-[24px]">
+                      {docBadges.map((b) => (
+                        <span
+                          key={b}
+                          className={`text-[9px] font-bold uppercase px-2 py-0.5 rounded ${
+                            BADGE_COLORS[b] || "bg-slate-100 text-slate-700 border border-slate-200"
+                          }`}
+                        >
+                          {b}
+                        </span>
+                      ))}
+                    </div>
                   </div>
 
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
                     {isLocked ? (
                       <div className="flex items-center gap-1 text-rose-600 text-[10px] font-bold">
                         <Lock size={12} />
-                        <span>Premium requis</span>
+                        <span>Accès {docBadges.join(" / ")} requis</span>
                       </div>
                     ) : (
                       <div className="flex items-center gap-1 text-emerald-600 text-[10px] font-bold">
@@ -625,7 +658,7 @@ export default function CorrectionView({
                     {isLocked ? (
                       <button
                         onClick={onGoToShop}
-                        className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold flex items-center gap-1 transition-all"
+                        className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer"
                       >
                         <Lock size={11} />
                         <span>Débloquer</span>

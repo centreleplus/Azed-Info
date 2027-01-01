@@ -346,6 +346,20 @@ export function handleIncomingRealtimeDocumentPacket(parsed: any) {
     return;
   }
 
+  if (
+    rawType === "USER_BADGE_UPDATED" ||
+    rawType === "ENTITLEMENT_SYNC" ||
+    rawType === "ACCOUNT_UPDATED" ||
+    rawType === "USER_UPDATED"
+  ) {
+    clearStudentSessionCache();
+    const detail = parsed.payload || parsed.user || parsed.studentData || parsed;
+    window.dispatchEvent(new CustomEvent("user-badge-updated", { detail }));
+    window.dispatchEvent(new Event("zed-documents-updated"));
+    window.dispatchEvent(new Event("documents-updated"));
+    return;
+  }
+
   const isDocEvent =
     DOCUMENT_SYNC_EVENT_TYPES.has(rawType) ||
     rawType.includes("DOCUMENT") ||
@@ -468,6 +482,7 @@ function ensureSharedWebSocket() {
     ws.onopen = () => {
       notifyConnectionState(true);
       clearStudentSessionCache();
+      window.dispatchEvent(new Event("zed_force_auth_refresh"));
       window.dispatchEvent(new Event("zed-documents-updated"));
     };
 

@@ -27,6 +27,9 @@ import {
   verifyDocumentIntegrity,
 } from "../utils/documentAccess";
 import { normalizeBadgeName } from "../config/badges";
+import { extractCanonicalDocBadges, hasBadgeAccess } from "../utils/badgePolicy";
+import { getActiveUserSynced, ZED_BADGE_EVENT, ZED_BADGE_SYNC_EVENT } from "./AuthContext";
+import { ZED_USER_DATA_SYNCED_EVENT } from "../services/UserService";
 import ShimmerSkeleton from "./ui/ShimmerSkeleton";
 
 export interface StudentViewerProps {
@@ -73,18 +76,44 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
     setVideoError(false);
   }, [initialExercise, resourceId]);
 
-  const effectiveUser = currentUser || (() => {
-    try {
-      const stored = localStorage.getItem("current_user") || sessionStorage.getItem("current_user");
-      return stored ? JSON.parse(stored) : null;
-    } catch {
-      return null;
+  const [badgeSyncTick, setBadgeSyncTick] = useState<number>(0);
+
+  useEffect(() => {
+    const onBadgeChange = () => setBadgeSyncTick((n) => n + 1);
+    const onRealtime = (e: Event) => {
+      const msg = (e as CustomEvent)?.detail;
+      const t = String(msg?.type || "").toUpperCase();
+      if (t === "USER_BADGE_UPDATED" || t === "ENTITLEMENT_SYNC" || t === "ACCOUNT_UPDATED" || t === "USER_UPDATED") {
+        onBadgeChange();
+      }
+    };
+    window.addEventListener("user-badge-updated", onBadgeChange);
+    window.addEventListener(ZED_BADGE_EVENT, onBadgeChange);
+    window.addEventListener(ZED_BADGE_SYNC_EVENT, onBadgeChange);
+    window.addEventListener(ZED_USER_DATA_SYNCED_EVENT, onBadgeChange);
+    window.addEventListener("realtime-event", onRealtime);
+    return () => {
+      window.removeEventListener("user-badge-updated", onBadgeChange);
+      window.removeEventListener(ZED_BADGE_EVENT, onBadgeChange);
+      window.removeEventListener(ZED_BADGE_SYNC_EVENT, onBadgeChange);
+      window.removeEventListener(ZED_USER_DATA_SYNCED_EVENT, onBadgeChange);
+      window.removeEventListener("realtime-event", onRealtime);
+    };
+  }, []);
+
+  const effectiveUser = useMemo(() => {
+    const synced = getActiveUserSynced();
+    const base = currentUser || synced;
+    if (base) {
+      return synced ? { ...base, ...synced } : base;
     }
-  })() || {
-    role: "student",
-    subscriptionPlan: userPlan,
-    accountType: isPremiumUser ? "premium" : "freemium"
-  };
+    return {
+      role: "student",
+      subscriptionPlan: userPlan,
+      accountType: isPremiumUser ? "premium" : "freemium"
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser, userPlan, isPremiumUser, badgeSyncTick]);
 
   // Gestion dynamique et universelle du bouton « Retour »
   const handleBack = (e?: React.MouseEvent) => {
@@ -199,7 +228,13 @@ export const StudentViewer: React.FC<StudentViewerProps> = ({
   }, []);
 
   const activeEx = exercise || initialExercise;
-  const isAllowed = !activeEx || isDocumentAllowedForStudent(activeEx, effectiveUser);
+  const isStaff = String(effectiveUser?.role || "student").toLowerCase() !== "student";
+  const isAllowed =
+    !activeEx ||
+    isStaff ||
+    (!Boolean((activeEx as any).isLocked) &&
+      isDocumentAllowedForStudent(activeEx, effectiveUser) &&
+      hasBadgeAccess(getStudentActiveTier(effectiveUser), extractCanonicalDocBadges(activeEx)));
 
   const mediaInfo = useMemo(() => {
     const fallbackUrl = resourceId && (resourceId.startsWith("/uploads/") || resourceId.startsWith("http")) ? resourceId : "";

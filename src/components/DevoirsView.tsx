@@ -287,7 +287,12 @@ export default function DevoirsView({
       rawType === "SYNC_NEW_DOCUMENT" ||
       rawType === "NEW_DOCUMENT_PUBLISHED" ||
       rawType === "DOCUMENT_UPDATED_GLOBAL" ||
-      rawType === "COURSES_UPDATED"
+      rawType === "COURSES_UPDATED" ||
+      rawType === "USER_BADGE_UPDATED" ||
+      rawType === "ENTITLEMENT_SYNC" ||
+      rawType === "ACCOUNT_UPDATED" ||
+      rawType === "USER_UPDATED" ||
+      rawType === "ADMIN_STUDENT_LIST_UPDATED"
     ) {
       clearStudentSessionCache();
       cachedDevoirsRef.current = null;
@@ -430,7 +435,11 @@ export default function DevoirsView({
         t.includes("DOC") ||
         t.includes("COURSE") ||
         t === "SYNC_NEW_DOCUMENT" ||
-        t === "NEW_DOCUMENT_PUBLISHED"
+        t === "NEW_DOCUMENT_PUBLISHED" ||
+        t === "USER_BADGE_UPDATED" ||
+        t === "ENTITLEMENT_SYNC" ||
+        t === "ACCOUNT_UPDATED" ||
+        t === "USER_UPDATED"
       ) {
         scheduleFetch();
       }
@@ -442,6 +451,10 @@ export default function DevoirsView({
     window.addEventListener("documents-updated", scheduleFetch);
     window.addEventListener("admin-document-created", scheduleFetch);
     window.addEventListener("admin-content-updated", scheduleFetch);
+    window.addEventListener("user-badge-updated", scheduleFetch);
+    window.addEventListener("zed_badge_updated", scheduleFetch);
+    window.addEventListener("zed_badge_sync_event", scheduleFetch);
+    window.addEventListener("zed_user_data_synced", scheduleFetch);
     window.addEventListener("realtime-event", handleRealtimeEvent);
 
     let bc: BroadcastChannel | null = null;
@@ -459,6 +472,10 @@ export default function DevoirsView({
       window.removeEventListener("documents-updated", scheduleFetch);
       window.removeEventListener("admin-document-created", scheduleFetch);
       window.removeEventListener("admin-content-updated", scheduleFetch);
+      window.removeEventListener("user-badge-updated", scheduleFetch);
+      window.removeEventListener("zed_badge_updated", scheduleFetch);
+      window.removeEventListener("zed_badge_sync_event", scheduleFetch);
+      window.removeEventListener("zed_user_data_synced", scheduleFetch);
       window.removeEventListener("realtime-event", handleRealtimeEvent);
       if (bc) {
         try { bc.close(); } catch (e) {}
@@ -697,6 +714,7 @@ export default function DevoirsView({
                 onOpenResource={(i) => handleOpenResourceDirect(i as DevoirItem)}
                 isPremiumUser={isPremiumUser}
                 userRole={userRole}
+                userBadge={userBadge}
                 onGoToShop={onGoToShop}
               />
             ))}
@@ -734,6 +752,7 @@ export default function DevoirsView({
           onClose={() => setShowDocModal(null)}
           isPremiumUser={isPremiumUser}
           userRole={userRole}
+          userBadge={userBadge}
           onGoToShop={onGoToShop}
         />
       )}

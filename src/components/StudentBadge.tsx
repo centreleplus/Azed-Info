@@ -67,9 +67,20 @@ export const StudentProfileHeader: React.FC<StudentProfileHeaderProps> = ({
 
   useEffect(() => {
     const handleSync = (e: any) => {
-      const detail = e.detail;
-      if (!detail) return;
-      const newBadge = detail.badge || detail.newBadge || detail.subscriptionTier;
+      const raw = e?.detail;
+      if (!raw) return;
+      const detail = raw?.payload || raw?.user || raw?.studentData || raw;
+      const targetId = detail?.userId || detail?.id || detail?._id;
+      const targetEmail = String(detail?.email || "").toLowerCase().trim();
+      const curId = auth?.user?.id || (auth?.user as any)?._id;
+      const curEmail = String(auth?.user?.email || email || "").toLowerCase().trim();
+      if (targetId || targetEmail) {
+        const matchId = targetId && (curId === targetId || curEmail === String(targetId).toLowerCase().trim());
+        const matchEmail = targetEmail && curEmail === targetEmail;
+        if (!matchId && !matchEmail) return;
+      }
+
+      const newBadge = detail.activeBadge || detail.badge || detail.newBadge || detail.subscriptionTier || detail.userCategory;
       if (newBadge) {
         setBadgeState(normalizeSubscriptionTier(newBadge));
       }
@@ -87,16 +98,28 @@ export const StudentProfileHeader: React.FC<StudentProfileHeaderProps> = ({
       }
     };
 
+    const handleRealtime = (e: any) => {
+      const msg = e?.detail;
+      const t = String(msg?.type || "").toUpperCase();
+      if (t === "USER_BADGE_UPDATED" || t === "ENTITLEMENT_SYNC" || t === "ACCOUNT_UPDATED" || t === "USER_UPDATED") {
+        handleSync({ detail: msg });
+      }
+    };
+
     window.addEventListener(ZED_USER_DATA_SYNCED_EVENT as any, handleSync);
     window.addEventListener(ZED_BADGE_EVENT as any, handleSync);
     window.addEventListener(ZED_BADGE_SYNC_EVENT as any, handleSync);
+    window.addEventListener("user-badge-updated" as any, handleSync);
+    window.addEventListener("realtime-event" as any, handleRealtime);
 
     return () => {
       window.removeEventListener(ZED_USER_DATA_SYNCED_EVENT as any, handleSync);
       window.removeEventListener(ZED_BADGE_EVENT as any, handleSync);
       window.removeEventListener(ZED_BADGE_SYNC_EVENT as any, handleSync);
+      window.removeEventListener("user-badge-updated" as any, handleSync);
+      window.removeEventListener("realtime-event" as any, handleRealtime);
     };
-  }, []);
+  }, [auth?.user?.id, auth?.user?.email, email]);
 
   const activeBadge = normalizeBadge(badgeState || auth?.user?.badge || userCategory || "FREEMIUM");
   const activeLevel = levelState || level || "4ème";
@@ -159,7 +182,7 @@ export const StudentBadge: React.FC<{
   showLabelPrefix?: boolean;
   showIcon?: boolean;
 }> = ({
-  userCategory = "Freemium",
+  userCategory = "FREEMIUM",
   size = 'sm',
   showIcon = true
 }) => {

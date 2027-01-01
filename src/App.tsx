@@ -86,6 +86,7 @@ import { StudentBadgeView } from "./components/StudentBadgeView";
 import { UnifiedBadge } from "./components/BadgeConfig";
 import { getHighestPack, normalizePackName } from "./constants/packages";
 import { mapOfferToCategory } from "./components/BadgeResolver";
+import { resolveUserCanonicalBadge } from "./utils/badgePolicy";
 import CoursView from "./components/CoursView";
 import CalendrierView from "./components/CalendrierView";
 import TodoCalendrierView from "./components/TodoCalendrierView";
@@ -875,18 +876,50 @@ export default function App() {
       fetchNotifications();
     } else if (msg.type === "EVENT_CREATED" || msg.type === "TODO_CREATED" || msg.type === "EVENT_UPDATED" || msg.type === "EVENT_DELETED") {
       fetchNotifications();
-    } else if (msg.type === "USER_PASSWORD_UPDATED" || msg.type === "USER_UPDATED" || msg.type === "ACCOUNT_UPDATED" || msg.type === "REFRESH_USERS") {
+    } else if (
+      msg.type === "USER_BADGE_UPDATED" ||
+      msg.type === "ENTITLEMENT_SYNC" ||
+      msg.type === "ADMIN_STUDENT_LIST_UPDATED" ||
+      msg.type === "USER_PASSWORD_UPDATED" ||
+      msg.type === "USER_UPDATED" ||
+      msg.type === "ACCOUNT_UPDATED" ||
+      msg.type === "REFRESH_USERS"
+    ) {
       const updatedUser = msg.user || msg.studentData || msg.payload;
       if (updatedUser && currentUser) {
         const uId = updatedUser.id || updatedUser.userId;
         const uEmail = updatedUser.email;
         if ((uId && uId === currentUser.id) || (uEmail && currentUser.email && uEmail.toLowerCase() === currentUser.email.toLowerCase())) {
           const localSessId = getLocalDeviceSessionToken(currentUser);
-          setCurrentUser(prev => prev ? { ...prev, ...updatedUser, activeSessionId: localSessId || prev.activeSessionId } : null);
+          const nextCanonicalBadge = resolveUserCanonicalBadge({ ...currentUser, ...updatedUser });
+          const nextBadgeFields =
+            updatedUser.activeBadge || updatedUser.badge || updatedUser.newBadge || updatedUser.subscriptionTier
+              ? {
+                  badge: nextCanonicalBadge,
+                  activeBadge: nextCanonicalBadge,
+                  statusBadge: nextCanonicalBadge,
+                  subscriptionBadge: nextCanonicalBadge,
+                  subscriptionTier: nextCanonicalBadge,
+                  subscriptionType: nextCanonicalBadge,
+                  userCategory: nextCanonicalBadge,
+                  pack: nextCanonicalBadge,
+                  offer: nextCanonicalBadge,
+                  badgeLabel: nextCanonicalBadge,
+                  tier: nextCanonicalBadge,
+                  tierCategory: nextCanonicalBadge,
+                  tierBadge: nextCanonicalBadge,
+                  activePackages: [nextCanonicalBadge],
+                  packs: [nextCanonicalBadge],
+                  accountType: nextCanonicalBadge === "FREEMIUM" ? ("freemium" as const) : ("premium" as const),
+                  isPremium: nextCanonicalBadge !== "FREEMIUM",
+                  plan: nextCanonicalBadge === "FREEMIUM" ? "FREEMIUM" : "PREMIUM"
+                }
+              : {};
+          setCurrentUser(prev => prev ? { ...prev, ...updatedUser, ...nextBadgeFields, activeSessionId: localSessId || prev.activeSessionId } : null);
           try {
             const stored = localStorage.getItem("current_user");
             if (stored) {
-              localStorage.setItem("current_user", JSON.stringify({ ...JSON.parse(stored), ...updatedUser, activeSessionId: localSessId }));
+              localStorage.setItem("current_user", JSON.stringify({ ...JSON.parse(stored), ...updatedUser, ...nextBadgeFields, activeSessionId: localSessId }));
             }
           } catch (e) {}
         }
@@ -2054,9 +2087,8 @@ export default function App() {
 
   const isPremiumUser = !!(
     currentUser &&
-    currentUser.accountType === "premium" &&
-    currentUser.subscriptionExpiresAt &&
-    new Date(currentUser.subscriptionExpiresAt).getTime() > Date.now()
+    (resolveUserCanonicalBadge(currentUser) !== "FREEMIUM" || currentUser.accountType === "premium") &&
+    (!currentUser.subscriptionExpiresAt || new Date(currentUser.subscriptionExpiresAt).getTime() > Date.now())
   );
 
   const handlePreparePremiumUpgrade = () => {
@@ -2786,7 +2818,7 @@ export default function App() {
                         })()
                       ) : (
                         <UnifiedBadge 
-                          category={getHighestPack((currentUser as any).activePackages || [currentUser.status, (currentUser as any).userCategory, (currentUser as any).subscriptionType, currentUser.tierCategory, currentUser.tier, currentUser.badgeLabel, isPremiumUser ? "Live +" : "Freemium"])} 
+                          category={resolveUserCanonicalBadge(currentUser)} 
                           size="sm" 
                         />
                       )}
@@ -3557,7 +3589,7 @@ export default function App() {
                       onBack={handleViewerBack}
                       isPremiumUser={isPremiumUser}
                       currentUser={currentUser}
-                      userPlan={currentUser?.subscriptionPlan || (isPremiumUser ? "Premium" : "Freemium")}
+                      userPlan={resolveUserCanonicalBadge(currentUser)}
                       onRedirectToOffers={() => setCurrentTab("pricing")}
                     />
                   )}
@@ -3569,7 +3601,7 @@ export default function App() {
                       onBack={handleViewerBack}
                       isPremiumUser={isPremiumUser}
                       currentUser={currentUser}
-                      userPlan={currentUser?.subscriptionPlan || (isPremiumUser ? "Premium" : "Freemium")}
+                      userPlan={resolveUserCanonicalBadge(currentUser)}
                       onRedirectToOffers={() => setCurrentTab("pricing")}
                     />
                   )}
@@ -3581,7 +3613,7 @@ export default function App() {
                       onBack={handleViewerBack}
                       isPremiumUser={isPremiumUser}
                       currentUser={currentUser}
-                      userPlan={currentUser?.subscriptionPlan || (isPremiumUser ? "Premium" : "Freemium")}
+                      userPlan={resolveUserCanonicalBadge(currentUser)}
                       onRedirectToOffers={() => setCurrentTab("pricing")}
                     />
                   )}

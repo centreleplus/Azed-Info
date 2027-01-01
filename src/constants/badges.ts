@@ -1,3 +1,10 @@
+import {
+  CANONICAL_BADGES,
+  CanonicalBadge,
+  normalizeStrictBadge,
+  hasBadgeAccess,
+} from '../utils/badgePolicy';
+
 // 5 Paliers officiels A-Zed Info EXCLUSIFS : FREEMIUM, ESSENTIEL, LIVE+, REVISION+, INTEGRAL
 export const PLATFORM_BADGES = {
   FREEMIUM: 'FREEMIUM',
@@ -7,10 +14,10 @@ export const PLATFORM_BADGES = {
   INTEGRAL: 'INTEGRAL'
 } as const;
 
-export const OFFICIAL_BADGE_LEVELS = ['FREEMIUM', 'ESSENTIEL', 'LIVE+', 'REVISION+', 'INTEGRAL'] as const;
-export type OfficialBadge = typeof OFFICIAL_BADGE_LEVELS[number];
+export const OFFICIAL_BADGE_LEVELS = CANONICAL_BADGES;
+export type OfficialBadge = CanonicalBadge;
 
-// Hiérarchie officielle d'accès dans A-Zed Info (1: FREEMIUM, 2: ESSENTIEL, 3: LIVE+, 4: REVISION+, 5: INTEGRAL)
+// Hiérarchie officielle d'affichage dans A-Zed Info (1: FREEMIUM, 2: ESSENTIEL, 3: LIVE+, 4: REVISION+, 5: INTEGRAL)
 export const BADGE_HIERARCHY: Record<string, number> = {
   'FREEMIUM': 1,
   'Freemium': 1,
@@ -93,13 +100,13 @@ export const LEGACY_BADGE_MAP = MAPPING_OLD_TO_NEW_BADGES;
  */
 export const normalizeBadge = (badgeRaw?: string | null): OfficialBadge => {
   if (!badgeRaw) return 'FREEMIUM';
+  const strict = normalizeStrictBadge(badgeRaw);
+  if (strict) return strict;
+
   let str = String(badgeRaw).replace(/^PACK\s+/i, '').trim();
   if (MAPPING_OLD_TO_NEW_BADGES[str]) return MAPPING_OLD_TO_NEW_BADGES[str];
-  
+
   const upper = str.toUpperCase().replace(/\s*\+\s*/g, '+');
-  if (upper === 'FREEMIUM' || upper === 'ESSENTIEL' || upper === 'LIVE+' || upper === 'REVISION+' || upper === 'INTEGRAL') {
-    return upper as OfficialBadge;
-  }
   if (MAPPING_OLD_TO_NEW_BADGES[upper]) return MAPPING_OLD_TO_NEW_BADGES[upper];
 
   if (upper.includes('INTEGR') || upper.includes('INTÉGR') || upper.includes('350') || upper.includes('++') || upper.includes('ANNUEL')) return 'INTEGRAL';
@@ -114,57 +121,24 @@ export const normalizeBadgeName = normalizeBadge;
 export const resolveBadge = normalizeBadge;
 
 /**
- * Logique de Contrôle d'Accès Dynamique basée sur le Badge
+ * Contrôle d'accès par appartenance stricte (set-membership) aux badges autorisés du contenu
  */
-export const hasAccessToContent = (userBadge: string, requiredBadgeLevel: string): boolean => {
-  const levels: OfficialBadge[] = ['FREEMIUM', 'ESSENTIEL', 'LIVE+', 'REVISION+', 'INTEGRAL'];
-  const userClean = normalizeBadge(userBadge || 'FREEMIUM');
-  const reqClean = normalizeBadge(requiredBadgeLevel || 'FREEMIUM');
-
-  let userIndex = levels.indexOf(userClean);
-  let requiredIndex = levels.indexOf(reqClean);
-
-  if (userIndex === -1) userIndex = 0;
-  if (requiredIndex === -1) requiredIndex = 0;
-  
-  return userIndex >= requiredIndex;
+export const hasAccessToContent = (userBadge: string, requiredBadgeLevel: string | string[]): boolean => {
+  const allowedList = Array.isArray(requiredBadgeLevel) ? requiredBadgeLevel : [requiredBadgeLevel || 'FREEMIUM'];
+  return hasBadgeAccess(normalizeBadge(userBadge || 'FREEMIUM'), allowedList);
 };
 
-/**
- * Vérifie si le badge de l'élève donne accès au contenu (cours, devoirs, examens, fiches)
- * Logique hiérarchique : FREEMIUM (1) < ESSENTIEL (2) < LIVE+ (3) < REVISION+ (4) < INTEGRAL (5)
- * Un élève avec un badge supérieur a automatiquement accès à tous les contenus de son niveau et des niveaux inférieurs.
- */
 export const canAccessQuiz = (userBadgeRaw?: string, quizAllowedBadges: string[] = []): boolean => {
   if (!quizAllowedBadges || quizAllowedBadges.length === 0) return true;
-  const userBadge = normalizeBadge(userBadgeRaw);
-  if (userBadge === 'INTEGRAL') return true;
-
-  const normalizedAllowed = quizAllowedBadges.map(b => normalizeBadge(b));
-  if (normalizedAllowed.includes('FREEMIUM')) return true;
-
-  const BADGE_HIERARCHY_LEVELS: Record<string, number> = {
-    'FREEMIUM': 1,
-    'ESSENTIEL': 2,
-    'LIVE+': 3,
-    'REVISION+': 4,
-    'INTEGRAL': 5
-  };
-
-  const userLevel = BADGE_HIERARCHY_LEVELS[userBadge] || 1;
-  const minRequiredLevel = Math.min(...normalizedAllowed.map(b => BADGE_HIERARCHY_LEVELS[b] || 1));
-
-  // L'élève a accès s'il a un niveau supérieur ou égal au niveau minimal requis
-  // ou s'il remplit au moins une des conditions de badge autorisé
-  return userLevel >= minRequiredLevel || normalizedAllowed.some(reqBadge => userLevel >= (BADGE_HIERARCHY_LEVELS[reqBadge] || 1));
+  return hasBadgeAccess(normalizeBadge(userBadgeRaw || 'FREEMIUM'), quizAllowedBadges);
 };
 
 export const checkAccessPermission = (userBadge: any, contentBadges: any): boolean => {
-  const rawList = Array.isArray(contentBadges) ? contentBadges : [contentBadges];
-  return canAccessQuiz(userBadge, rawList);
+  const rawList = Array.isArray(contentBadges) ? contentBadges : [contentBadges || 'FREEMIUM'];
+  return hasBadgeAccess(normalizeBadge(userBadge || 'FREEMIUM'), rawList);
 };
 
-export const hasAccess = (userBadge: string = 'FREEMIUM', requiredBadge: string = 'FREEMIUM'): boolean => {
+export const hasAccess = (userBadge: string = 'FREEMIUM', requiredBadge: string | string[] = 'FREEMIUM'): boolean => {
   return hasAccessToContent(userBadge, requiredBadge);
 };
 

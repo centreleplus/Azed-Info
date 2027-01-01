@@ -16,15 +16,16 @@ export const renderBadge = (badge: string) => {
     case 'PREMIUM+':
     case 'LIVE +':
     case 'LIVE+':
-      return <span key={badge} className="badge px-2 py-0.5 text-xs font-semibold rounded-md bg-purple-100 text-purple-800">LIVE +</span>;
+      return <span key={badge} className="badge px-2 py-0.5 text-xs font-semibold rounded-md bg-purple-100 text-purple-800">LIVE+</span>;
     case 'RÉVISION +':
     case 'REVISION +':
     case 'REVISION+':
-      return <span key={badge} className="badge px-2 py-0.5 text-xs font-semibold rounded-md bg-pink-100 text-pink-800">RÉVISION +</span>;
+      return <span key={badge} className="badge px-2 py-0.5 text-xs font-semibold rounded-md bg-pink-100 text-pink-800">REVISION+</span>;
     case 'PREMIUM++':
     case 'INTÉGRALE':
     case 'INTEGRALE':
-      return <span key={badge} className="badge px-2 py-0.5 text-xs font-semibold rounded-md bg-yellow-100 text-yellow-800">INTÉGRALE</span>;
+    case 'INTEGRAL':
+      return <span key={badge} className="badge px-2 py-0.5 text-xs font-semibold rounded-md bg-yellow-100 text-yellow-800">INTEGRAL</span>;
     default:
       return <span key={badge} className="badge px-2 py-0.5 text-xs font-semibold rounded-md bg-gray-100 text-gray-800">{normalizedBadge}</span>;
   }

@@ -3,6 +3,7 @@ import { User as UserType, SubscriptionTier, UserProfile } from "../types";
 import { normalizeSubscriptionTier } from "../constants/packages";
 import { useRealtimeSync, broadcastLocalEvent } from "../lib/useRealtimeSync";
 import { performGlobalLogout } from "../utils/authLogout";
+import { clearStudentSessionCache } from "../utils/documentAccess";
 
 export const ZED_BADGE_EVENT = 'zed_badge_updated';
 export const ZED_BADGE_SYNC_EVENT = 'zed_badge_sync_event';
@@ -425,6 +426,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accountType: badge === 'FREEMIUM' ? ('freemium' as const) : ('premium' as const),
       isPremium: badge !== 'FREEMIUM',
       plan: badge === 'FREEMIUM' ? 'FREEMIUM' : 'PREMIUM',
+      quizProgress: u.quizProgress || {},
+      progressHistory: u.progressHistory || [],
       quizHistory: u.quizHistory || [],
       completedQuizzes: u.completedQuizzes || [],
       purchaseHistory: u.purchaseHistory || u.purchases || []
@@ -663,52 +666,97 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const hasInitializedAuthRef = useRef(false);
 
+  const userRef = useRef(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
   const applyImmediateBadgePayload = useCallback((payload: any) => {
     if (!payload) {
       refreshUserSession();
       return;
     }
-    const incomingBadge = payload.newBadge || payload.badge || payload.activeBadge || payload.subscriptionTier || payload.userCategory;
+    const incomingBadge =
+      payload.newBadge ||
+      payload.activeBadge ||
+      payload.badge ||
+      payload.subscriptionTier ||
+      payload.userCategory;
     const targetId = payload.userId || payload.id || payload._id;
     const targetEmail = (payload.email || '').toLowerCase().trim();
 
+    const activeUser = userRef.current;
+    const activeId = activeUser?.id || activeUser?._id;
+    const activeEmail = (activeUser?.email || '').toLowerCase().trim();
+    const matchesCurrentUser =
+      (!targetId && !targetEmail) ||
+      (activeUser &&
+        ((targetId && (activeId === targetId || activeEmail === String(targetId).toLowerCase().trim())) ||
+          (targetEmail && activeEmail === targetEmail)));
+
     if (incomingBadge && (targetId || targetEmail)) {
       const canonical = normalizeSubscriptionTier(incomingBadge);
-      handleSetUser((prev: any) => {
-        if (!prev) return prev;
-        const matchId = targetId && (prev.id === targetId || prev._id === targetId || prev.email === targetId);
-        const matchEmail = targetEmail && prev.email && prev.email.toLowerCase().trim() === targetEmail;
-        if (!matchId && !matchEmail) return prev;
-        return {
-          ...prev,
-          badge: canonical,
-          activeBadge: canonical,
-          statusBadge: canonical,
-          subscriptionBadge: canonical,
-          pack: canonical,
-          subscriptionTier: canonical,
-          subscriptionType: canonical,
-          offer: canonical,
-          userCategory: canonical,
-          badgeLabel: canonical,
-          tier: canonical,
-          tierCategory: canonical,
-          tierBadge: canonical,
-          activePackages: [canonical],
-          packs: [canonical],
-          accountType: canonical === 'FREEMIUM' ? 'freemium' : 'premium',
-          isPremium: canonical !== 'FREEMIUM',
-          plan: canonical === 'FREEMIUM' ? 'FREEMIUM' : 'PREMIUM'
-        };
-      });
-    }
-    refreshUserSession();
-  }, [handleSetUser, refreshUserSession]);
+      const badgeFields = {
+        badge: canonical,
+        activeBadge: canonical,
+        statusBadge: canonical,
+        subscriptionBadge: canonical,
+        pack: canonical,
+        subscriptionTier: canonical,
+        subscriptionType: canonical,
+        offer: canonical,
+        userCategory: canonical,
+        badgeLabel: canonical,
+        tier: canonical,
+        tierCategory: canonical,
+        tierBadge: canonical,
+        activePackages: [canonical],
+        packs: [canonical],
+        accountType: canonical === 'FREEMIUM' ? ('freemium' as const) : ('premium' as const),
+        isPremium: canonical !== 'FREEMIUM',
+        plan: canonical === 'FREEMIUM' ? 'FREEMIUM' : 'PREMIUM'
+      };
 
-  const userRef = useRef(user);
-  useEffect(() => {
-    userRef.current = user;
-  }, [user]);
+      // Mettre à jour zed_users avant refreshUserSession pour éviter toute réversion
+      try {
+        const rawList = localStorage.getItem('zed_users');
+        const allUsers = rawList ? JSON.parse(rawList) : [];
+        if (Array.isArray(allUsers)) {
+          let found = false;
+          const updatedUsers = allUsers.map((u: any) => {
+            const matchId = targetId && (u.id === targetId || u._id === targetId || u.email === targetId);
+            const matchEmail = targetEmail && u.email && u.email.toLowerCase().trim() === targetEmail;
+            if (matchId || matchEmail) {
+              found = true;
+              return { ...u, ...badgeFields };
+            }
+            return u;
+          });
+          if (!found && matchesCurrentUser && activeUser) {
+            updatedUsers.push({ ...activeUser, ...badgeFields });
+          }
+          localStorage.setItem('zed_users', JSON.stringify(updatedUsers));
+        }
+      } catch {}
+
+      if (matchesCurrentUser) {
+        handleSetUser((prev: any) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            ...badgeFields
+          };
+        });
+        clearStudentSessionCache();
+        window.dispatchEvent(new Event('zed-documents-updated'));
+      } else {
+        return;
+      }
+    }
+    if (matchesCurrentUser) {
+      refreshUserSession();
+    }
+  }, [handleSetUser, refreshUserSession]);
 
   useEffect(() => {
     if (!hasInitializedAuthRef.current) {
@@ -719,6 +767,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const handleLocalUpdate = (e: Event) => {
       const customEvt = e as CustomEvent;
+      if (e.type === 'zed_force_auth_refresh' && !customEvt?.detail) {
+        refreshUserData();
+        return;
+      }
       applyImmediateBadgePayload(customEvt?.detail);
     };
     window.addEventListener('user-badge-updated', handleLocalUpdate);
@@ -773,15 +825,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [refreshUserSession, refreshUserData, applyImmediateBadgePayload]);
 
   useRealtimeSync((msg) => {
+    const rawType = String(msg?.type || "").toUpperCase();
     if (
-      msg.type === "ACCOUNT_UPDATED" ||
-      msg.type === "USER_UPDATED" ||
-      msg.type === "ADMIN_STUDENT_LIST_UPDATED"
+      rawType === "USER_BADGE_UPDATED" ||
+      rawType === "ENTITLEMENT_SYNC" ||
+      rawType === "ACCOUNT_UPDATED" ||
+      rawType === "USER_UPDATED" ||
+      rawType === "ADMIN_STUDENT_LIST_UPDATED" ||
+      rawType === "PROFILE_UPDATED_BY_ADMIN"
     ) {
-      if (msg.payload) {
-        applyImmediateBadgePayload(msg.payload);
+      const targetPayload = msg.payload || msg.user || msg.studentData || msg.userProfile || msg;
+      const targetId = targetPayload?.userId || targetPayload?.id || targetPayload?._id || msg.userId;
+      const targetEmail = String(targetPayload?.email || msg.email || "").toLowerCase().trim();
+      const cur = userRef.current;
+      const curId = cur?.id || cur?._id;
+      const curEmail = String(cur?.email || "").toLowerCase().trim();
+      const matchesCur =
+        (!targetId && !targetEmail) ||
+        (cur &&
+          ((targetId && (curId === targetId || curEmail === String(targetId).toLowerCase().trim())) ||
+            (targetEmail && curEmail === targetEmail)));
+
+      if (matchesCur) {
+        if (targetPayload) {
+          applyImmediateBadgePayload(targetPayload);
+        }
+        clearStudentSessionCache();
+        refreshUserData();
+        window.dispatchEvent(new Event("zed-documents-updated"));
       }
-      refreshUserData();
     }
   });
 
